@@ -597,6 +597,31 @@
 
         .hidden { display: none !important; }
 
+        /* ── Geofenced attendance + location admin (additive) ── */
+        .geo-help { font-size: 12px; color: #777; line-height: 1.5; margin: 0 4px 14px; }
+        .geo-field { margin-bottom: 12px; }
+        .geo-field label { display: block; font-size: 12px; font-weight: 700; color: #555; margin: 0 0 5px 6px; text-transform: uppercase; }
+        .geo-field small { text-transform: none; font-weight: 400; color: #999; }
+        .geo-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; background: #f7f9f7; border-radius: 14px; padding: 12px; margin: 14px 0; font-size: 12px; }
+        .geo-panel div { display: flex; flex-direction: column; min-width: 0; }
+        .geo-panel span { color: #888; font-size: 11px; text-transform: uppercase; }
+        .geo-panel b { color: #222; font-size: 13px; overflow-wrap: anywhere; }
+        .geo-history-title { font-weight: 700; margin: 18px 4px 8px; font-size: 14px; color: #444; }
+        .geo-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+        .geo-filters .form-input, .geo-filters .form-select { flex: 1 1 150px; min-width: 130px; }
+        .geo-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #555; margin: 8px 4px; cursor: pointer; }
+        .geo-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .geo-table-wrap { overflow-x: auto; }
+        .geo-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        .geo-table th { background: #f6f6f6; text-align: left; padding: 8px; white-space: nowrap; }
+        .geo-table td { padding: 8px; border-top: 1px solid #eee; vertical-align: top; }
+        .geo-pager { display: flex; gap: 10px; justify-content: center; align-items: center; margin-top: 12px; font-size: 13px; }
+        .geo-pager button { padding: 8px 16px; border: 1px solid #ccc; background: #fff; border-radius: 20px; cursor: pointer; }
+        .geo-pager button:disabled { opacity: .4; cursor: default; }
+        .geo-flag { display: inline-block; background: #FFF3CD; color: #856404; border-radius: 10px; padding: 1px 8px; margin: 1px 2px 1px 0; font-size: 11px; }
+        @media (max-width: 480px) { .geo-two { grid-template-columns: 1fr; } }
+
+
         /* ══════════════════════════════════════════════════════════
            RESPONSIVE DASHBOARD SHELL (admin/manager/hr/employee dashboards)
            The login and reset-password screens keep the original narrow
@@ -757,6 +782,8 @@
             color: #333;
         }
     </style>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 </head>
 <body>
     <div class="top-bar"></div>
@@ -836,6 +863,8 @@
                     <div class="nav-item active" data-view="overview" onclick="switchView('admin','overview')"><span class="nav-icon">📊</span> Dashboard</div>
                     <div class="nav-item" data-view="employees" data-roles="admin,hr,manager" onclick="switchView('admin','employees')"><span class="nav-icon">👥</span> <span id="adminEmpNavLabel">Employee Management</span></div>
                     <div class="nav-item" data-view="leaves" data-roles="admin,hr,manager" onclick="switchView('admin','leaves')"><span class="nav-icon">🗓️</span> Leave Management</div>
+                    <div class="nav-item" data-view="locations" data-roles="admin,hr" onclick="switchView('admin','locations')"><span class="nav-icon">🗺️</span> Locations &amp; Offices</div>
+                    <div class="nav-item" data-view="georeports" data-roles="admin,hr,manager" onclick="switchView('admin','georeports')"><span class="nav-icon">🛰️</span> GPS Attendance Reports</div>
                     <div class="nav-item" data-view="permissions" data-roles="admin" onclick="switchView('admin','permissions')"><span class="nav-icon">🔐</span> Roles &amp; Permissions</div>
                     <div class="nav-item" data-view="audit" data-roles="admin" onclick="switchView('admin','audit')"><span class="nav-icon">📜</span> Audit Logs</div>
                     <div class="nav-item" data-view="changepw" onclick="switchView('admin','changepw')"><span class="nav-icon">🔑</span> Change Password</div>
@@ -1020,6 +1049,65 @@
                         </div>
                     </div>
 
+                    <div class="view" id="adminView-locations">
+                        <div class="card">
+                            <div class="card-header">🗺️ Location Master &amp; Office GPS</div>
+                            <div class="stats-grid" id="locSummary"></div>
+                            <div id="locImportCard">
+                                <p class="geo-help">Import the official State → District → Mandal → Gram Panchayat master first (LGD codes), then import the actual Panchayat Office GPS coordinates. Both use the same 16-column template.</p>
+                                <button class="submit-btn" onclick="locDownloadTemplate()" style="background: linear-gradient(135deg, #059669 0%, #10b981 100%); margin-bottom: 14px;">📥 Download Template</button>
+                                <div class="geo-field"><label>Import type</label>
+                                    <select id="locImportKind" class="form-select"><option value="location-master">Location master (district / mandal / GP / office names)</option><option value="panchayat-offices">Office GPS coordinates</option></select></div>
+                                <div class="geo-field"><label>Data source <small>(stored with the import)</small></label>
+                                    <input id="locSource" class="form-input" placeholder='e.g. "LGD download 01-Dec-2026" or "Field survey Dec 2026"'></div>
+                                <div class="geo-field"><label>Source / verification date</label>
+                                    <input id="locSourceDate" type="date" class="form-input"></div>
+                                <input type="file" id="locFile" accept=".xlsx,.csv" style="width:100%;padding:12px 14px;border:2px dashed #cfcfcf;border-radius:16px;background:#fafafa;font-size:13px;margin-bottom:12px;">
+                                <div id="locImportStatus"></div>
+                                <button id="locImportBtn" class="submit-btn" onclick="locImport()" style="background: linear-gradient(135deg, #FF9800 0%, #F57C00 100%);">Upload &amp; Import</button>
+                                <div id="locImportResult"></div>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">🏛️ Panchayat Offices</div>
+                            <div class="geo-filters">
+                                <input id="locQ" class="form-input" placeholder="Search office / GP name or code" onkeydown="if(event.key==='Enter')locOffices(1)">
+                                <select id="locCoord" class="form-select" onchange="locOffices(1)"><option value="">All coordinates</option><option value="verified">Verified</option><option value="unverified">Unverified</option></select>
+                                <select id="locActive" class="form-select" onchange="locOffices(1)"><option value="">Active + inactive</option><option value="1">Active</option><option value="0">Inactive</option></select>
+                                <button class="submit-btn" style="width:auto;padding:10px 22px;" onclick="locOffices(1)">Search</button>
+                            </div>
+                            <div id="locOfficeList"></div>
+                            <div id="locPager" class="geo-pager"></div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">🕑 Import history</div>
+                            <div id="locHistory"></div>
+                        </div>
+                    </div>
+
+                    <div class="view" id="adminView-georeports">
+                        <div class="card">
+                            <div class="card-header">🛰️ GPS Attendance Reports</div>
+                            <div class="stats-grid" id="grSummary"></div>
+                            <div class="geo-filters">
+                                <select id="grMode" class="form-select" onchange="grLoad(1)"><option value="attendance">Successful attendance</option><option value="failed">Failed attempts</option><option value="all">All attempts</option></select>
+                                <input id="grFrom" type="date" class="form-input" onchange="grLoad(1)">
+                                <input id="grTo" type="date" class="form-input" onchange="grLoad(1)">
+                                <input id="grDistrict" class="form-input" placeholder="District" onkeydown="if(event.key==='Enter')grLoad(1)">
+                                <input id="grEmp" class="form-input" placeholder="Employee ID" onkeydown="if(event.key==='Enter')grLoad(1)">
+                                <select id="grReason" class="form-select" onchange="grLoad(1)"><option value="">Any reason</option><option value="outside_geofence">Outside geofence</option><option value="poor_accuracy">Poor GPS accuracy</option><option value="coords_unverified">Unverified office</option><option value="stale_location">Stale location</option><option value="mock_location">Mock location</option><option value="face_mismatch">Face mismatch</option><option value="liveness_failed">Liveness failed</option></select>
+                                <label class="geo-check"><input type="checkbox" id="grFlag" onchange="grLoad(1)"> Suspicious only</label>
+                                <button class="submit-btn" style="width:auto;padding:10px 22px;" onclick="grLoad(1)">Apply</button>
+                                <button class="submit-btn" style="width:auto;padding:10px 22px;background:linear-gradient(135deg,#059669 0%,#10b981 100%);" onclick="grExport()">⬇ Excel</button>
+                            </div>
+                            <div id="grStatus"></div>
+                            <div id="grList"></div>
+                            <div id="grPager" class="geo-pager"></div>
+                        </div>
+                    </div>
+
                     <div class="view" id="adminView-changepw">
                         <div class="card" style="max-width:420px;">
                             <div class="card-header">🔑 Change Password</div>
@@ -1084,7 +1172,54 @@
                 <main class="main-content">
                     <div class="view active" id="employeeView-overview">
                         <div class="cards-grid">
-                            <div class="card">
+                            <div class="card hidden" id="geoAttCard">
+                                <div class="card-header">🛰️ Mark Attendance at a Panchayat Office</div>
+                                <p class="geo-help">Choose the Panchayat Office where you are. You must be within the permitted distance of it, then your face is verified. You can attend at any registered office in Andhra Pradesh.</p>
+
+                                <div class="geo-field"><label>State</label>
+                                    <select id="geoState" class="form-select" onchange="geoOnState()"><option value="">Loading…</option></select></div>
+                                <div class="geo-field"><label>District</label>
+                                    <input id="geoDistrict" class="form-input" list="geoDistrictDl" placeholder="Select or type to search" autocomplete="off" disabled oninput="geoOnInput(0)"><datalist id="geoDistrictDl"></datalist></div>
+                                <div class="geo-field"><label>Mandal</label>
+                                    <input id="geoMandal" class="form-input" list="geoMandalDl" placeholder="Select district first" autocomplete="off" disabled oninput="geoOnInput(1)"><datalist id="geoMandalDl"></datalist></div>
+                                <div class="geo-field"><label>Gram Panchayat</label>
+                                    <input id="geoGp" class="form-input" list="geoGpDl" placeholder="Select mandal first" autocomplete="off" disabled oninput="geoOnInput(2)"><datalist id="geoGpDl"></datalist></div>
+                                <div class="geo-field"><label>Panchayat Office</label>
+                                    <input id="geoOffice" class="form-input" list="geoOfficeDl" placeholder="Select gram panchayat first" autocomplete="off" disabled oninput="geoOnInput(3)"><datalist id="geoOfficeDl"></datalist></div>
+                                <div id="geoStatus"></div>
+
+                                <div class="geo-panel">
+                                    <div><span>Employee</span><b id="geoEmpName">—</b></div>
+                                    <div><span>Selected office</span><b id="geoOfficeName">—</b></div>
+                                    <div><span>GPS status</span><b id="geoGpsStatus">Waiting for location</b></div>
+                                    <div><span>GPS accuracy</span><b id="geoAcc">— m</b></div>
+                                    <div><span>Current latitude</span><b id="geoLat">—</b></div>
+                                    <div><span>Current longitude</span><b id="geoLng">—</b></div>
+                                    <div><span>Distance from office</span><b id="geoDist">— m</b></div>
+                                    <div><span>Permitted radius</span><b id="geoRadius">500 m</b></div>
+                                    <div><span>Location verification</span><b id="geoLocResult">Pending</b></div>
+                                    <div><span>Face verification</span><b id="geoFaceResult">Locked</b></div>
+                                </div>
+
+                                <button id="geoVerifyBtn" class="submit-btn" onclick="geoVerifyLocation()" disabled style="background: linear-gradient(135deg, #2196F3 0%, #1976D2 100%);">Verify Location</button>
+
+                                <div class="video-container hidden" id="geoFrame">
+                                    <video id="geoVideo" autoplay playsinline muted></video>
+                                    <div class="face-overlay"></div>
+                                </div>
+                                <button id="geoFaceBtn" class="submit-btn" onclick="geoStartFace()" disabled style="background: linear-gradient(135deg, #7B1FA2 0%, #4A148C 100%);">Start Face Verification</button>
+
+                                <div id="geoSubmitBox" class="hidden">
+                                    <div class="input-wrapper"><input type="text" id="geoDesignation" class="form-input" placeholder="Designation (e.g. Field Auditor)"></div>
+                                    <div class="input-wrapper"><select id="geoAuditType" class="form-select"><option value="">-- Audit Type --</option><option value="MGNREGA">MGNREGA</option><option value="Other">Other</option></select></div>
+                                    <div class="input-wrapper"><textarea id="geoNotes" class="form-textarea" rows="3" placeholder="Work details..."></textarea></div>
+                                    <button id="geoSubmitBtn" class="submit-btn" onclick="geoSubmit()">Mark Attendance</button>
+                                </div>
+                                <div class="geo-history-title">Recent geofenced attendance</div>
+                                <div id="geoHistory"></div>
+                            </div>
+
+                            <div class="card" id="legacyAttCard">
                                 <div class="card-header">📍 Mark Attendance</div>
 
                                 <div class="input-wrapper">
@@ -1254,6 +1389,30 @@
     </div>
 
     <!-- EDIT EMPLOYEE MODAL -->
+    <div id="officeModal" class="modal">
+        <div class="modal-content" style="max-width:520px;max-height:92vh;overflow:auto;">
+            <span class="modal-close" onclick="locCloseEdit()">&times;</span>
+            <div class="modal-header" id="officeModalTitle">Panchayat Office</div>
+            <div class="geo-help" id="officeModalSub"></div>
+            <div id="officeMapBox"><div id="officeMap" style="height:220px;border-radius:14px;margin-bottom:6px;"></div>
+                <div class="geo-help" style="margin-bottom:12px;">Click the map to move the pin. Moving the pin marks the office <b>unverified</b> until you verify it again.</div></div>
+            <div class="geo-two">
+                <div class="geo-field"><label>Latitude</label><input id="officeLat" class="form-input" oninput="locSyncMap()" placeholder="16.306700"></div>
+                <div class="geo-field"><label>Longitude</label><input id="officeLng" class="form-input" oninput="locSyncMap()" placeholder="80.436500"></div>
+            </div>
+            <div class="geo-two">
+                <div class="geo-field"><label>Geofence radius (m)</label><input id="officeRadius" type="number" min="10" max="5000" class="form-input" oninput="locSyncMap()"></div>
+                <div class="geo-field"><label>Coordinate source</label><input id="officeSource" class="form-input" placeholder="e.g. Field survey Dec 2026"></div>
+            </div>
+            <label class="geo-check"><input type="checkbox" id="officeVerified"> Coordinates verified (actual office / GP Bhavan location)</label>
+            <label class="geo-check"><input type="checkbox" id="officeActive"> Office active (usable for attendance)</label>
+            <div id="officeEditStatus"></div>
+            <button id="officeSaveBtn" class="submit-btn" onclick="locSaveEdit()">Save changes</button>
+            <div class="geo-history-title">Change history</div>
+            <div id="officeHistory"></div>
+        </div>
+    </div>
+
     <div id="editEmpModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.55);z-index:9999;align-items:center;justify-content:center;padding:20px;" onclick="if(event.target===this)closeEditModal()">
         <div style="background:white;border-radius:24px;padding:28px 22px 22px;width:100%;max-width:420px;box-shadow:0 20px 60px rgba(0,0,0,0.25);max-height:90vh;overflow-y:auto;">
             <div style="font-size:20px;font-weight:800;color:#1565C0;margin-bottom:6px;text-align:center;">✏️ Edit Employee</div>
@@ -1573,6 +1732,8 @@
                 if (viewId === 'permissions') loadPermissionsMatrix();
                 if (viewId === 'audit') loadAuditLogs();
                 if (viewId === 'employees') populateManagerDropdown();
+                if (viewId === 'locations') loadLocAdmin();
+                if (viewId === 'georeports') loadGeoReports();
             }
         }
 
@@ -1947,6 +2108,7 @@
             const att = await getAtt(currentUser.employeeId);
             displayAtt(att);
             loadEmployeeLeaveData();
+            geoInit();   // geofenced attendance card (hidden unless enabled on the server)
         }
 
         // ══════════════ Leave management (employee self-service) ══════════════
@@ -2332,6 +2494,498 @@
             } finally {
                 btn.disabled = false; btn.textContent = 'Upload & Import';
             }
+        }
+
+        // ══════════════ LOCATIONS & OFFICES (admin / HR) ══════════════
+        const loc = { page: 1, limit: 25, total: 0, editId: null, map: null, marker: null, circle: null };
+        const locCanEdit = () => currentRole === 'admin';           // server enforces via role_permissions; this only hides buttons
+
+        async function geoDownload(path, filename) {
+            const token = getToken();
+            const res = await fetch(API_BASE + path, { headers: token ? { 'Authorization': 'Bearer ' + token } : {} });
+            const ct = res.headers.get('content-type') || '';
+            if (!res.ok || !ct.includes('spreadsheetml')) {
+                const b = ct.includes('json') ? await res.json().catch(() => ({})) : {};
+                throw new Error(b.message || `Download failed (HTTP ${res.status})`);
+            }
+            const url = URL.createObjectURL(await res.blob());
+            const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url);
+        }
+
+        function loadLocAdmin() {
+            $g('locImportCard').classList.toggle('hidden', !locCanEdit());
+            locSummary(); locOffices(1); locHistory();
+        }
+
+        async function locSummary() {
+            try {
+                const r = await geoFetch('/admin/location-master/summary'); if (!r.ok) return;
+                const s = r.body.data, tile = (v, l) => `<div class="stat-card"><div class="stat-value">${v}</div><div class="stat-label">${l}</div></div>`;
+                $g('locSummary').innerHTML = tile(s.districts, 'Districts') + tile(s.mandals, 'Mandals') + tile(s.gramPanchayats, 'Gram Panchayats') + tile(s.offices, 'Offices')
+                    + tile(s.attendanceReadyOffices, 'Ready for attendance') + tile(s.unverifiedOffices, 'Unverified') + tile(s.gramPanchayatsWithoutOffice, 'GPs without office');
+            } catch (_) {}
+        }
+
+        async function locDownloadTemplate() {
+            try { await geoDownload('/admin/location-master/template', 'RD-SSAAT-Location-Master-Template.xlsx'); }
+            catch (e) { showMsg('locImportStatus', '❌ ' + geoEsc(e.message), 'error'); }
+        }
+
+        async function locImport() {
+            const f = $g('locFile').files[0], kind = $g('locImportKind').value, source = $g('locSource').value.trim();
+            const out = $g('locImportResult'); out.innerHTML = '';
+            if (!f) return showMsg('locImportStatus', '⚠️ Choose an .xlsx or .csv file first', 'error');
+            if (!/\.(xlsx|csv)$/i.test(f.name)) return showMsg('locImportStatus', '⚠️ Only .xlsx or .csv files are supported', 'error');
+            if (!source) return showMsg('locImportStatus', '⚠️ Enter the data source — it is stored with the import', 'error');
+            const fd = new FormData(); fd.append('file', f); fd.append('source', source); fd.append('sourceDate', $g('locSourceDate').value || '');
+            const btn = $g('locImportBtn'); btn.disabled = true; btn.textContent = 'Importing…';
+            showMsg('locImportStatus', '⏳ Uploading and validating — large files can take a minute…', 'info');
+            try {
+                const token = getToken();
+                const res = await fetch(API_BASE + '/admin/' + kind + '/import', { method: 'POST', headers: token ? { 'Authorization': 'Bearer ' + token } : {}, body: fd });
+                if (res.status === 401) { clearSession(); window.location.reload(); return; }
+                const raw = await res.text(); let d = null; try { d = JSON.parse(raw); } catch (_) {}
+                if (!d) throw new Error(`The server sent an unexpected reply (HTTP ${res.status}). The import route may not be mounted — check server.js and the Render logs.`);
+                if (!res.ok || d.success === false) throw new Error(d.message || `Import failed (HTTP ${res.status})`);
+                const s = d.summary;
+                showMsg('locImportStatus', `✓ ${s.created} created, ${s.updated} updated, ${s.rejected} rejected of ${s.total} rows`, s.created + s.updated > 0 ? 'success' : 'error');
+                let html = (d.warnings || []).map(w => `<div class="status-message status-info" style="margin:10px 0;">⚠️ ${geoEsc(w)}</div>`).join('');
+                if (d.errors && d.errors.length) {
+                    html += `<div class="geo-table-wrap" style="max-height:260px;overflow:auto;margin-top:12px;"><table class="geo-table"><tr><th>Row</th><th>Problem</th></tr>` +
+                        d.errors.map(e => `<tr><td>${e.row}</td><td style="color:#c62828;">${geoEsc(e.message)}</td></tr>`).join('') + `</table></div>` +
+                        (d.moreErrors ? `<div class="geo-help">…and ${d.moreErrors} more.</div>` : '') +
+                        `<button class="submit-btn" style="margin-top:10px;" onclick="locDownloadErrors(${d.importId})">⬇ Download full error report</button>`;
+                }
+                out.innerHTML = html;
+                if (s.created + s.updated > 0) { $g('locFile').value = ''; locSummary(); locOffices(1); locHistory(); }
+            } catch (e) { showMsg('locImportStatus', '❌ ' + geoEsc(e.message), 'error'); }
+            finally { btn.disabled = false; btn.textContent = 'Upload & Import'; }
+        }
+
+        async function locDownloadErrors(id) {
+            try { await geoDownload(`/admin/location-master/validation-errors?importId=${id}&format=xlsx`, `import-${id}-errors.xlsx`); }
+            catch (e) { showMsg('locImportStatus', '❌ ' + geoEsc(e.message), 'error'); }
+        }
+
+        async function locHistory() {
+            try {
+                const r = await geoFetch('/admin/location-master/import-status'); const box = $g('locHistory');
+                if (!r.ok || !r.body.data.length) { box.innerHTML = '<div class="geo-help">No imports yet.</div>'; return; }
+                box.innerHTML = `<div class="geo-table-wrap"><table class="geo-table"><tr><th>When</th><th>Type</th><th>File</th><th>Source</th><th>Rows</th><th>Created</th><th>Updated</th><th>Rejected</th><th></th></tr>` +
+                    r.body.data.map(h => `<tr><td>${geoEsc(new Date(h.created_at).toLocaleString('en-IN'))}</td><td>${h.kind === 'offices' ? 'Office GPS' : 'Master'}</td><td>${geoEsc(h.file_name)}</td>
+                        <td>${geoEsc(h.source || '')}${h.source_date ? '<br><small>' + geoEsc(String(h.source_date).slice(0, 10)) + '</small>' : ''}</td><td>${h.total_rows}</td><td>${h.created_rows}</td><td>${h.updated_rows}</td><td>${h.rejected_rows}</td>
+                        <td>${h.rejected_rows ? `<a href="#" onclick="locDownloadErrors(${h.id});return false;">errors</a>` : ''}</td></tr>`).join('') + `</table></div>`;
+            } catch (_) {}
+        }
+
+        async function locOffices(page) {
+            loc.page = page || 1;
+            const qs = new URLSearchParams({ page: loc.page, limit: loc.limit });
+            if ($g('locQ').value.trim()) qs.set('q', $g('locQ').value.trim());
+            if ($g('locCoord').value) qs.set('coordStatus', $g('locCoord').value);
+            if ($g('locActive').value) qs.set('active', $g('locActive').value);
+            const box = $g('locOfficeList'); box.innerHTML = '<div class="geo-help">Loading…</div>';
+            try {
+                const r = await geoFetch('/admin/panchayat-offices?' + qs);
+                if (!r.ok) throw new Error(r.body.message || 'Could not load');
+                loc.total = r.body.total;
+                if (!r.body.data.length) { box.innerHTML = '<div class="geo-help">No offices found. Import the location master and office coordinates above.</div>'; $g('locPager').innerHTML = ''; return; }
+                box.innerHTML = `<div class="geo-table-wrap"><table class="geo-table"><tr><th>Office</th><th>Gram Panchayat / Mandal / District</th><th>Coordinates</th><th>Status</th><th>Radius</th><th>Active</th><th></th></tr>` +
+                    r.body.data.map(o => `<tr><td><b>${geoEsc(o.name)}</b><br><small>${geoEsc(o.code)}</small></td><td>${geoEsc(o.gramPanchayat)}<br><small>${geoEsc(o.mandal)}, ${geoEsc(o.district)}</small></td>
+                        <td>${o.latitude === null ? '<i>missing</i>' : o.latitude.toFixed(6) + ', ' + o.longitude.toFixed(6)}</td>
+                        <td><span class="badge ${o.coordStatus === 'verified' ? 'badge-success' : 'badge-warning'}">${o.coordStatus}</span></td><td>${o.radiusMeters} m</td>
+                        <td>${o.isActive ? 'Yes' : 'No'}</td><td><a href="#" onclick="locOpenEdit(${o.id});return false;">${locCanEdit() ? 'Edit' : 'View'}</a></td></tr>`).join('') + `</table></div>`;
+                const pages = Math.max(1, Math.ceil(loc.total / loc.limit));
+                $g('locPager').innerHTML = `<button ${loc.page <= 1 ? 'disabled' : ''} onclick="locOffices(${loc.page - 1})">‹ Prev</button><span>Page ${loc.page} of ${pages} · ${loc.total} offices</span><button ${loc.page >= pages ? 'disabled' : ''} onclick="locOffices(${loc.page + 1})">Next ›</button>`;
+            } catch (e) { box.innerHTML = `<div class="status-message status-error">❌ ${geoEsc(e.message)} <a href="#" onclick="locOffices(${loc.page});return false;">Retry</a></div>`; }
+        }
+
+        // ── edit modal with map ──
+        async function locOpenEdit(id) {
+            loc.editId = id; $g('officeEditStatus').innerHTML = '';
+            const one = await geoFetch('/locations/panchayat-offices/' + id + '?includeInactive=1');
+            if (!one.ok) return showMsg('officeEditStatus', '❌ ' + geoEsc(one.body.message), 'error');
+            const o = one.body.data;
+            $g('officeModalTitle').textContent = o.name;
+            $g('officeModalSub').textContent = `${o.gramPanchayat}, ${o.mandal}, ${o.district} · code ${o.code}` + (o.coordVerifiedAt ? ` · verified ${new Date(o.coordVerifiedAt).toLocaleDateString('en-IN')}` : '');
+            $g('officeLat').value = o.latitude === null || o.latitude === undefined ? '' : o.latitude; $g('officeLng').value = o.longitude === null || o.longitude === undefined ? '' : o.longitude;
+            $g('officeRadius').value = o.radiusMeters; $g('officeSource').value = o.coordSource || '';
+            $g('officeVerified').checked = o.coordStatus === 'verified'; $g('officeActive').checked = o.isActive;
+            const ro = !locCanEdit(); ['officeLat', 'officeLng', 'officeRadius', 'officeSource', 'officeVerified', 'officeActive'].forEach(i => $g(i).disabled = ro);
+            $g('officeSaveBtn').classList.toggle('hidden', ro);
+            $g('officeModal').classList.add('active');
+            locInitMap(); locHistoryFor(id);
+        }
+        function locCloseEdit() { $g('officeModal').classList.remove('active'); }
+
+        function locInitMap() {
+            const box = $g('officeMapBox');
+            if (typeof L === 'undefined') { box.classList.add('hidden'); return; }        // map library blocked/offline → inputs still work
+            box.classList.remove('hidden');
+            if (!loc.map) {
+                loc.map = L.map('officeMap');
+                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(loc.map);
+                loc.map.on('click', (e) => { if (!locCanEdit()) return; $g('officeLat').value = e.latlng.lat.toFixed(6); $g('officeLng').value = e.latlng.lng.toFixed(6); $g('officeVerified').checked = false; locSyncMap(); });
+            }
+            setTimeout(() => { loc.map.invalidateSize(); locSyncMap(true); }, 150);
+        }
+        function locSyncMap(fit) {
+            if (!loc.map) return;
+            const lat = parseFloat($g('officeLat').value), lng = parseFloat($g('officeLng').value), rad = parseInt($g('officeRadius').value, 10) || 500;
+            if (loc.marker) { loc.map.removeLayer(loc.marker); loc.marker = null; } if (loc.circle) { loc.map.removeLayer(loc.circle); loc.circle = null; }
+            if (!isFinite(lat) || !isFinite(lng)) { loc.map.setView([16.3, 80.45], 7); return; }
+            loc.marker = L.marker([lat, lng]).addTo(loc.map);
+            loc.circle = L.circle([lat, lng], { radius: rad, color: '#2E7D32', fillOpacity: 0.12 }).addTo(loc.map);
+            if (fit) loc.map.fitBounds(loc.circle.getBounds().pad(0.4)); else loc.map.panTo([lat, lng]);
+        }
+
+        async function locHistoryFor(id) {
+            const box = $g('officeHistory'); box.innerHTML = '<div class="geo-help">Loading…</div>';
+            try {
+                const r = await geoFetch(`/admin/panchayat-offices/${id}/history`);
+                if (!r.ok || !r.body.data.length) { box.innerHTML = '<div class="geo-help">No changes recorded.</div>'; return; }
+                box.innerHTML = r.body.data.slice(0, 15).map(h => `<div class="gps-info" style="margin-bottom:6px;font-size:12px;"><b>${geoEsc(h.change_type)}</b> · ${geoEsc(new Date(h.created_at).toLocaleString('en-IN'))} · ${geoEsc(h.changed_by_name || h.changed_by || '')}<br>
+                    <span style="color:#888;">${geoEsc(JSON.stringify(h.old_value || {}))}</span> → ${geoEsc(JSON.stringify(h.new_value || {}))}</div>`).join('');
+            } catch (_) { box.innerHTML = ''; }
+        }
+
+        async function locSaveEdit() {
+            const lat = $g('officeLat').value.trim(), lng = $g('officeLng').value.trim();
+            const body = { radiusMeters: Number($g('officeRadius').value), source: $g('officeSource').value.trim(), verified: $g('officeVerified').checked, isActive: $g('officeActive').checked,
+                latitude: lat === '' ? null : Number(lat), longitude: lng === '' ? null : Number(lng) };
+            const btn = $g('officeSaveBtn'); btn.disabled = true;
+            try {
+                const r = await geoFetch('/admin/panchayat-offices/' + loc.editId, { method: 'PUT', body: JSON.stringify(body) });
+                if (!r.ok) return showMsg('officeEditStatus', '❌ ' + geoEsc(r.body.message), 'error');
+                showMsg('officeEditStatus', `✓ Saved — coordinates are now <b>${geoEsc(r.body.data.coordStatus)}</b>`, 'success');
+                locHistoryFor(loc.editId); locOffices(loc.page); locSummary();
+            } catch (e) { showMsg('officeEditStatus', '❌ ' + geoEsc(e.message), 'error'); }
+            finally { btn.disabled = false; }
+        }
+
+        // ══════════════ GPS ATTENDANCE REPORTS ══════════════
+        const gr = { page: 1, limit: 25, total: 0 };
+        function grParams(extra) {
+            const q = new URLSearchParams(extra || {});
+            const set = (k, id) => { const v = $g(id).value.trim(); if (v) q.set(k, v); };
+            set('from', 'grFrom'); set('to', 'grTo'); set('district', 'grDistrict'); set('employeeId', 'grEmp');
+            if ($g('grFlag').checked) q.set('flagged', '1');
+            const mode = $g('grMode').value;
+            if (mode !== 'attendance') { if (mode === 'failed') q.set('outcome', 'failed'); if ($g('grReason').value) q.set('reason', $g('grReason').value); }
+            return q;
+        }
+        function loadGeoReports() { grLoad(1); }
+        async function grLoad(page) {
+            gr.page = page || 1; const mode = $g('grMode').value, box = $g('grList'); box.innerHTML = '<div class="geo-help">Loading…</div>'; $g('grStatus').innerHTML = '';
+            try {
+                const sm = await geoFetch('/geo-reports/summary?' + grParams());
+                if (sm.ok) { const s = sm.body.data, t = (v, l) => `<div class="stat-card"><div class="stat-value">${v}</div><div class="stat-label">${l}</div></div>`;
+                    $g('grSummary').innerHTML = t(s.submitted, 'Attendance marked') + t(s.outsideGeofence, 'Outside geofence') + t(s.poorAccuracy, 'Poor GPS accuracy') + t(s.unverifiedOfficeAttempts, 'Unverified-office attempts')
+                        + t(s.faceRejected, 'Face mismatches') + t(s.livenessFailed, 'Liveness failures') + t(s.flaggedSuspicious, 'Suspicious signals'); }
+                const path = mode === 'attendance' ? '/geo-reports?' : '/geo-reports/attempts?';
+                const r = await geoFetch(path + grParams({ page: gr.page, limit: gr.limit }));
+                if (!r.ok) throw new Error(r.body.message || 'Could not load');
+                gr.total = r.body.total;
+                if (!r.body.data.length) { box.innerHTML = '<div class="geo-help">No records for these filters.</div>'; $g('grPager').innerHTML = ''; return; }
+                const flags = (f) => (Array.isArray(f) && f.length ? f.map(x => `<span class="geo-flag">${geoEsc(x.replace(/_/g, ' '))}</span>`).join('') : '');
+                const when = (d) => geoEsc(new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }));
+                box.innerHTML = mode === 'attendance'
+                    ? `<div class="geo-table-wrap"><table class="geo-table"><tr><th>Time</th><th>Employee</th><th>Office</th><th>GP / Mandal / District</th><th>Distance</th><th>GPS ±</th><th>Face %</th><th>Flags</th></tr>` +
+                      r.body.data.map(a => `<tr><td>${when(a.created_at)}</td><td>${geoEsc(a.employee_name)}<br><small>${geoEsc(a.employee_id)} · posted ${geoEsc(a.assigned_district)}</small></td><td>${geoEsc(a.office_name)}</td>
+                        <td>${geoEsc(a.loc_gram_panchayat)}<br><small>${geoEsc(a.loc_mandal)}, ${geoEsc(a.loc_district)}</small></td><td>${Math.round(a.distance_m)} / ${a.radius_m} m</td><td>${a.gps_accuracy ?? ''}</td><td>${a.face_score ?? ''}</td><td>${flags(a.risk_flags)}</td></tr>`).join('') + `</table></div>`
+                    : `<div class="geo-table-wrap"><table class="geo-table"><tr><th>Time</th><th>Employee</th><th>Office</th><th>Outcome</th><th>Reason</th><th>Distance</th><th>GPS ±</th><th>Flags</th></tr>` +
+                      r.body.data.map(a => `<tr><td>${when(a.created_at)}</td><td>${geoEsc(a.employee_name)}<br><small>${geoEsc(a.employee_id)}</small></td><td>${geoEsc(a.office_name || '—')}<br><small>${geoEsc(a.loc_district || '')}</small></td>
+                        <td>${geoEsc(a.state.replace(/_/g, ' '))}</td><td>${geoEsc((a.reject_reason || '').replace(/_/g, ' '))}</td><td>${a.distance_m == null ? '' : Math.round(a.distance_m) + ' / ' + (a.radius_m ?? '') + ' m'}</td><td>${a.accuracy_m ?? ''}</td><td>${flags(a.risk_flags)}</td></tr>`).join('') + `</table></div>`;
+                const pages = Math.max(1, Math.ceil(gr.total / gr.limit));
+                $g('grPager').innerHTML = `<button ${gr.page <= 1 ? 'disabled' : ''} onclick="grLoad(${gr.page - 1})">‹ Prev</button><span>Page ${gr.page} of ${pages} · ${gr.total} records</span><button ${gr.page >= pages ? 'disabled' : ''} onclick="grLoad(${gr.page + 1})">Next ›</button>`;
+            } catch (e) { box.innerHTML = `<div class="status-message status-error">❌ ${geoEsc(e.message)} <a href="#" onclick="grLoad(${gr.page});return false;">Retry</a></div>`; }
+        }
+        async function grExport() {
+            try { await geoDownload('/geo-reports/export?' + grParams({ type: $g('grMode').value === 'attendance' ? 'attendance' : 'attempts' }), 'geo-attendance-report.xlsx'); }
+            catch (e) { showMsg('grStatus', '❌ ' + geoEsc(e.message), 'error'); }
+        }
+
+        // ══════════════ GEOFENCED ATTENDANCE (employee) ══════════════
+        // Flow: pick office (cascading dropdowns) → Verify Location (server measures the distance) →
+        // Face verification (+ blink liveness; server compares the face) → Mark Attendance (server re-checks).
+        // The browser never decides any of these outcomes; it only displays what the server returned.
+        const geoEsc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+        const geo = { cfg: null, ids: {}, lists: [{}, {}, {}, {}], office: null, ver: null, faceOk: false, stream: null, timer: null, busy: false, searchT: null };
+        const GEO_LEVELS = [
+            { key: 'district', inp: 'geoDistrict', dl: 'geoDistrictDl', label: 'District', parent: 'state', url: (p) => `/locations/districts?stateId=${p}` },
+            { key: 'mandal',   inp: 'geoMandal',   dl: 'geoMandalDl',   label: 'Mandal',   parent: 'district', url: (p) => `/locations/mandals?districtId=${p}` },
+            { key: 'gp',       inp: 'geoGp',       dl: 'geoGpDl',       label: 'Gram Panchayat', parent: 'mandal', url: (p) => `/locations/gram-panchayats?mandalId=${p}` },
+            { key: 'office',   inp: 'geoOffice',   dl: 'geoOfficeDl',   label: 'Panchayat Office', parent: 'gp', url: (p) => `/locations/panchayat-offices?gramPanchayatId=${p}` },
+        ];
+        const $g = (id) => document.getElementById(id);
+        const geoMsg = (m, t) => showMsg('geoStatus', m, t || 'info');
+
+        // fetch that hands back the server's failure details (apiFetch would throw them away)
+        async function geoFetch(path, opts = {}) {
+            const token = getToken();
+            const res = await fetch(API_BASE + path, { ...opts, headers: { 'Content-Type': 'application/json', ...(token ? { 'Authorization': 'Bearer ' + token } : {}) } });
+            if (res.status === 401) { clearSession(); window.location.reload(); throw new Error('Session expired'); }
+            let body = null; try { body = await res.json(); } catch (_) {}
+            if (!body) throw new Error(`Unexpected server reply (HTTP ${res.status})`);
+            return { ok: res.ok && body.success !== false, status: res.status, body };
+        }
+
+        async function geoInit() {
+            try {
+                const c = await geoFetch('/attendance/config');
+                if (!c.ok) return;
+                geo.cfg = c.body.data;
+                if (!geo.cfg.geofenceEnabled) return;                       // mode "off": nothing changes
+                $g('geoAttCard').classList.remove('hidden');
+                if (!geo.cfg.legacyAllowed) $g('legacyAttCard')?.classList.add('hidden');   // mode "enforced"
+                $g('geoEmpName').textContent = currentUser.name || currentUser.employeeId;
+                $g('geoDesignation').value = currentUser.designation || '';
+                $g('geoRadius').textContent = geo.cfg.defaultRadiusMeters + ' m';
+                geoLoadStates();
+                geoLoadHistory();
+            } catch (e) { /* the geofenced card is optional — never break the existing screen */ }
+        }
+
+        async function geoLoadStates() {
+            try {
+                const r = await geoFetch('/locations/states?limit=100');
+                const sel = $g('geoState');
+                if (!r.ok || !r.body.data.length) { sel.innerHTML = '<option value="">No states loaded yet — ask the administrator to import the location master</option>'; return; }
+                sel.innerHTML = r.body.data.map(s => `<option value="${s.id}">${geoEsc(s.name)}</option>`).join('');
+                if (r.body.data.length > 1) sel.insertAdjacentHTML('afterbegin', '<option value="">-- Select State --</option>');
+                const andhra = r.body.data.find(s => /andhra/i.test(s.name));
+                sel.value = String((andhra || r.body.data[0]).id);       // Andhra Pradesh by default
+                geoOnState();
+            } catch (e) { geoMsg(`❌ Could not load states. <a href="#" onclick="geoLoadStates();return false;">Retry</a>`, 'error'); }
+        }
+
+        function geoOnState() {
+            const v = $g('geoState').value;
+            geoResetFrom(0);
+            geo.ids.state = v ? Number(v) : null;
+            if (geo.ids.state) geoLoadLevel(0, geo.ids.state);
+        }
+
+        // clear level i and everything below it (and any verification that depended on them)
+        function geoResetFrom(i) {
+            for (let k = i; k < GEO_LEVELS.length; k++) {
+                const L = GEO_LEVELS[k];
+                $g(L.inp).value = ''; $g(L.inp).disabled = true; $g(L.dl).innerHTML = '';
+                $g(L.inp).placeholder = k === 0 ? 'Select state first' : `Select ${GEO_LEVELS[k - 1].label.toLowerCase()} first`;
+                geo.lists[k] = {}; geo.ids[L.key] = null;
+            }
+            geo.office = null;
+            $g('geoOfficeName').textContent = '—';
+            geoResetVerification();
+        }
+
+        async function geoLoadLevel(i, parentId, q) {
+            const L = GEO_LEVELS[i], inp = $g(L.inp);
+            inp.placeholder = `Loading ${L.label.toLowerCase()}s…`;
+            try {
+                const r = await geoFetch(L.url(parentId) + `&limit=500${q ? '&q=' + encodeURIComponent(q) : ''}`);
+                if (!r.ok) throw new Error(r.body.message || 'Could not load');
+                const map = {}; const items = r.body.data;
+                items.forEach(it => {
+                    const label = i === 3 ? `${it.name}${it.eligible ? '' : '  ⚠ location not verified'}` : `${it.name} · ${it.code}`;
+                    it._label = label; map[label] = it;
+                });
+                geo.lists[i] = { map, total: r.body.total, count: items.length, parentId };
+                $g(L.dl).innerHTML = items.map(it => `<option value="${geoEsc(it._label)}"></option>`).join('');
+                inp.disabled = false;
+                inp.placeholder = items.length ? `Select or type to search (${r.body.total})` : `No ${L.label.toLowerCase()} found`;
+                if (!items.length && !q) geoMsg(`ℹ️ No ${L.label.toLowerCase()} records available here yet.`, 'info');
+                if (i === 3 && items.length === 1 && !q) { inp.value = items[0]._label; geoPick(3, items[0]); }   // single office → auto-select
+            } catch (e) {
+                inp.disabled = true; inp.placeholder = 'Could not load';
+                geoMsg(`❌ ${geoEsc(e.message || 'Network error')}. <a href="#" onclick="geoLoadLevel(${i}, ${parentId});return false;">Retry</a>`, 'error');
+            }
+        }
+
+        function geoOnInput(i) {
+            const L = GEO_LEVELS[i], inp = $g(L.inp), v = inp.value.trim(), list = geo.lists[i];
+            if (!v) { if (geo.ids[L.key]) { geoResetFrom(i + 1); geo.ids[L.key] = null; } return; }
+            if (list.map && list.map[inp.value]) { if (geo.ids[L.key] !== list.map[inp.value].id) geoPick(i, list.map[inp.value]); return; }
+            // typing: if the server has more rows than we loaded, search server-side (debounced)
+            if (list.total > list.count) { clearTimeout(geo.searchT); geo.searchT = setTimeout(() => geoLoadLevel(i, list.parentId, v), 300); }
+        }
+
+        function geoPick(i, item) {
+            const L = GEO_LEVELS[i];
+            geoResetFrom(i + 1);
+            geo.ids[L.key] = item.id;
+            geoMsg('', 'info'); $g('geoStatus').innerHTML = '';
+            if (i < GEO_LEVELS.length - 1) { geoLoadLevel(i + 1, item.id); return; }
+            geo.office = item;
+            $g('geoOfficeName').textContent = `${item.name} (${item.gramPanchayat}, ${item.mandal}, ${item.district})`;
+            $g('geoRadius').textContent = item.radiusMeters + ' m';
+            if (item.eligible) $g('geoVerifyBtn').disabled = false;
+            else geoMsg(`⚠️ ${geoEsc(item.ineligibleReason)} — attendance cannot be marked here. Contact the administrator.`, 'error');
+        }
+
+        function geoResetVerification() {
+            geo.ver = null; geo.faceOk = false; clearInterval(geo.timer); geoStopCam();
+            $g('geoVerifyBtn').disabled = !(geo.office && geo.office.eligible);
+            $g('geoFaceBtn').disabled = true; $g('geoFaceBtn').textContent = 'Start Face Verification';
+            $g('geoSubmitBox').classList.add('hidden');
+            ['geoDist'].forEach(id => $g(id).textContent = '— m');
+            $g('geoLocResult').textContent = 'Pending'; $g('geoFaceResult').textContent = 'Locked';
+        }
+
+        // ── GPS: keep the best reading for up to `ms`, stop early once accurate enough ──
+        function geoBestPosition(maxAcc, ms) {
+            return new Promise((resolve, reject) => {
+                if (!navigator.geolocation) return reject({ code: 0 });
+                let best = null, id, t;
+                const finish = (err) => { navigator.geolocation.clearWatch(id); clearTimeout(t); best ? resolve(best) : reject(err || { code: 3 }); };
+                id = navigator.geolocation.watchPosition((p) => {
+                    if (!best || p.coords.accuracy < best.coords.accuracy) best = p;
+                    $g('geoAcc').textContent = '±' + Math.round(best.coords.accuracy) + ' m';
+                    $g('geoGpsStatus').textContent = best.coords.accuracy <= maxAcc ? 'Location acquired' : 'Improving accuracy…';
+                    if (p.coords.accuracy <= maxAcc) finish();
+                }, (e) => finish(e), { enableHighAccuracy: true, maximumAge: 0, timeout: ms });
+                t = setTimeout(() => finish({ code: 3 }), ms);
+            });
+        }
+        function geoGpsError(e) {
+            if (e && e.code === 1) return '📵 Location permission is blocked. Enable location for this site in your browser/phone settings (Settings → Site/App permissions → Location → Allow), then tap Verify Location again.';
+            if (e && e.code === 0) return '📵 This device/browser does not support location. Use a phone with GPS.';
+            if (e && e.code === 2) return '📡 Your location is unavailable. Turn on GPS/Location services, move to an open area and retry.';
+            return '⏱️ Could not get a location reading in time. Move to an open area and retry.';
+        }
+
+        async function geoVerifyLocation() {
+            if (geo.busy || !geo.office) return;
+            geo.busy = true; geoResetVerification(); $g('geoVerifyBtn').disabled = true;
+            $g('geoStatus').innerHTML = ''; $g('geoGpsStatus').textContent = 'Requesting location…';
+            try {
+                const pos = await geoBestPosition(geo.cfg.maxAccuracyMeters, 25000);
+                $g('geoLat').textContent = pos.coords.latitude.toFixed(6); $g('geoLng').textContent = pos.coords.longitude.toFixed(6);
+                $g('geoGpsStatus').textContent = 'Checking with server…';
+                const r = await geoFetch('/attendance/verify-location', { method: 'POST', body: JSON.stringify({
+                    officeId: geo.office.id, lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, capturedAt: pos.timestamp,
+                    device: { platform: navigator.platform || '', userAgent: navigator.userAgent } }) });
+                const d = r.body.data || {};
+                if (d.distanceMeters !== undefined) { $g('geoDist').textContent = Math.round(d.distanceMeters) + ' m'; }
+                if (d.radiusMeters !== undefined) $g('geoRadius').textContent = d.radiusMeters + ' m';
+                if (!r.ok) {
+                    $g('geoLocResult').textContent = '❌ Not verified'; $g('geoGpsStatus').textContent = d.reason === 'poor_accuracy' ? 'Accuracy too low' : 'Location acquired';
+                    geoMsg('❌ ' + geoEsc(r.body.message) + (d.distanceMeters !== undefined ? ` (you are ${Math.round(d.distanceMeters)} m from the office)` : ''), 'error');
+                    $g('geoVerifyBtn').disabled = false; return;
+                }
+                geo.ver = { id: d.verificationId, challenge: d.livenessChallenge, exp: Date.now() + d.expiresInSeconds * 1000 };
+                $g('geoGpsStatus').textContent = 'Location acquired';
+                $g('geoLocResult').textContent = '✅ Verified';
+                geoMsg(`✅ Location verified — ${Math.round(d.distanceMeters)} m from the office (limit ${d.radiusMeters} m). Now verify your face.`, 'success');
+                $g('geoFaceBtn').disabled = false; $g('geoFaceResult').textContent = 'Ready';
+                geo.timer = setInterval(geoTick, 1000);
+            } catch (e) {
+                $g('geoGpsStatus').textContent = 'Unavailable';
+                geoMsg(e && e.code !== undefined ? geoGpsError(e) : '❌ ' + geoEsc(e.message || 'Network error — please retry'), 'error');
+                $g('geoVerifyBtn').disabled = false;
+            } finally { geo.busy = false; }
+        }
+
+        function geoTick() {
+            if (!geo.ver) return;
+            const left = Math.round((geo.ver.exp - Date.now()) / 1000);
+            if (left <= 0) { geoResetVerification(); geoMsg('⏱️ Verification expired. Please verify your location again.', 'error'); return; }
+            if (!geo.faceOk) $g('geoLocResult').textContent = `✅ Verified (valid ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')})`;
+        }
+
+        // ── Blink liveness (eye aspect ratio from the 68 face landmarks). Basic anti-photo check only. ──
+        function geoEar(p) { const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); return (d(p[1], p[5]) + d(p[2], p[4])) / (2 * d(p[0], p[3])); }
+        async function geoWaitBlink(video, ms) {
+            const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
+            const end = Date.now() + ms; let open = false, closed = false;
+            while (Date.now() < end && geo.stream) {
+                const det = await faceapi.detectSingleFace(video, opts).withFaceLandmarks();
+                if (det) {
+                    const ear = (geoEar(det.landmarks.getLeftEye()) + geoEar(det.landmarks.getRightEye())) / 2;
+                    if (ear > 0.26) { if (closed) return true; open = true; }
+                    else if (ear < 0.21 && open) closed = true;
+                }
+                await new Promise(r => setTimeout(r, 40));
+            }
+            return false;
+        }
+
+        function geoStopCam() {
+            if (geo.stream) { geo.stream.getTracks().forEach(t => t.stop()); geo.stream = null; }
+            $g('geoFrame')?.classList.add('hidden');
+        }
+
+        async function geoStartFace() {
+            if (geo.busy || !geo.ver) return;
+            geo.busy = true; $g('geoFaceBtn').disabled = true;
+            try {
+                if (!modelsLoaded) { geoMsg('⏳ Loading face recognition models…', 'info'); await loadModels(); }
+                if (!modelsLoaded) throw new Error('Could not load face recognition models. Check your internet connection and retry.');
+                geo.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 } });
+                const video = $g('geoVideo'); video.srcObject = geo.stream; $g('geoFrame').classList.remove('hidden');
+                await new Promise(r => { video.onloadedmetadata = r; setTimeout(r, 1500); });
+                $g('geoFaceResult').textContent = 'Scanning…';
+                let blinked = false;
+                if (geo.ver.challenge === 'blink') {
+                    geoMsg('👁️ Look at the camera and <b>blink once</b>…', 'info');
+                    blinked = await geoWaitBlink(video, 15000);
+                    if (!blinked) { geoStopCam(); $g('geoFaceResult').textContent = 'Liveness not detected'; geoMsg('❌ No blink detected. Face the camera in good light and try again.', 'error'); $g('geoFaceBtn').disabled = false; $g('geoFaceBtn').textContent = 'Try Face Verification Again'; return; }
+                }
+                geoMsg('📸 Hold still…', 'info');
+                let det = null;
+                for (let k = 0; k < 8 && !det; k++) { det = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor(); if (!det) await new Promise(r => setTimeout(r, 300)); }
+                geoStopCam();
+                if (!det) { $g('geoFaceResult').textContent = 'No face found'; geoMsg('❌ No face detected. Face the camera in good light and try again.', 'error'); $g('geoFaceBtn').disabled = false; $g('geoFaceBtn').textContent = 'Try Face Verification Again'; return; }
+                const r = await geoFetch('/attendance/verify-face', { method: 'POST', body: JSON.stringify({
+                    verificationId: geo.ver.id, descriptor: Array.from(det.descriptor),
+                    liveness: { challenge: geo.ver.challenge, passed: geo.ver.challenge ? blinked : undefined } }) });
+                if (!r.ok) {
+                    const reason = r.body.data && r.body.data.reason;
+                    geoMsg('❌ ' + geoEsc(r.body.message), 'error');
+                    if (['expired', 'too_many_attempts', 'not_enrolled'].includes(reason) || r.status === 404 || r.status === 410 || r.status === 429) { geoResetVerification(); return; }
+                    $g('geoFaceResult').textContent = '❌ Not verified'; $g('geoFaceBtn').disabled = false; $g('geoFaceBtn').textContent = 'Try Face Verification Again'; return;
+                }
+                geo.faceOk = true;
+                $g('geoFaceResult').textContent = `✅ Verified (${r.body.data.faceScore}% match)`;
+                $g('geoLocResult').textContent = '✅ Verified';
+                geoMsg('✅ Face verified. Select the audit type and mark your attendance.', 'success');
+                $g('geoSubmitBox').classList.remove('hidden'); $g('geoFaceBtn').classList.add('hidden');
+            } catch (e) {
+                geoStopCam(); geoMsg('❌ ' + geoEsc(e.message || 'Could not start the camera'), 'error');
+                $g('geoFaceBtn').disabled = false;
+            } finally { geo.busy = false; }
+        }
+
+        async function geoSubmit() {
+            if (geo.busy || !geo.ver || !geo.faceOk) return;
+            const auditType = $g('geoAuditType').value, designation = $g('geoDesignation').value.trim();
+            if (!auditType) return geoMsg('⚠️ Select the audit type', 'error');
+            if (!designation) return geoMsg('⚠️ Enter your designation', 'error');
+            geo.busy = true; $g('geoSubmitBtn').disabled = true;
+            try {
+                const r = await geoFetch('/attendance/submit', { method: 'POST', body: JSON.stringify({ verificationId: geo.ver.id, auditType, designation, notes: $g('geoNotes').value.trim() }) });
+                if (!r.ok) {
+                    geoMsg('❌ ' + geoEsc(r.body.message), 'error');
+                    if (r.status === 409 || r.status === 410 || r.status === 422 || r.status === 404) geoResetVerification();
+                    return;
+                }
+                geoMsg('✅ Attendance marked successfully', 'success');
+                $g('geoNotes').value = ''; $g('geoAuditType').value = '';
+                $g('geoFaceBtn').classList.remove('hidden'); geoResetVerification(); $g('geoLocResult').textContent = 'Done — verify again for another visit';
+                geoLoadHistory();
+            } catch (e) { geoMsg('❌ ' + geoEsc(e.message || 'Network error — please retry'), 'error'); }
+            finally { geo.busy = false; $g('geoSubmitBtn').disabled = false; }
+        }
+
+        async function geoLoadHistory() {
+            try {
+                const r = await geoFetch('/attendance/history');
+                const box = $g('geoHistory');
+                if (!r.ok || !r.body.data.length) { box.innerHTML = '<div class="geo-help">No geofenced attendance yet.</div>'; return; }
+                box.innerHTML = r.body.data.slice(0, 8).map(a => `<div class="gps-info" style="margin-bottom:8px;">
+                    <b>${geoEsc(a.office_name)}</b><br>${geoEsc(a.loc_gram_panchayat)}, ${geoEsc(a.loc_mandal)}, ${geoEsc(a.loc_district)}<br>
+                    📏 ${Math.round(a.distance_m)} m of ${a.radius_m} m · ${geoEsc(a.audit_type)} · 🕐 ${geoEsc(a.display_time)}</div>`).join('');
+            } catch (_) {}
         }
 
         function hideAll() {

@@ -66,13 +66,31 @@ app.use('/api/',
   })
 );
 
+// GEO: attendance verification is the most abused step — extra per-IP limit on top of the per-employee DB limit
+app.use(['/api/attendance/verify-location', '/api/attendance/verify-face'],
+  rateLimit({ windowMs: 60*1000, max: 30,
+    message: { success: false, message: 'Too many verification attempts. Wait a minute.' }
+  })
+);
+
 // ── API Routes (all flat — no subfolders) ─────────────
 app.use('/api/auth',       require('./auth'));
+// GEO: bulk Excel upload — MUST come before '/api/employees' (and before the catch-all below)
+app.use('/api/employees/bulk', require('./bulkEmployees'));
 app.use('/api/employees',  require('./employees'));
 app.use('/api/faces',      require('./faces'));
+// GEO: geofenced attendance (verify-location / verify-face / submit / config ...) — before the legacy router
+app.use('/api/attendance', require('./geo-attendance'));
 app.use('/api/attendance', require('./attendance'));
 app.use('/api/leaves',     require('./leaves'));
+app.use('/api/locations',  require('./locations'));            // GEO: cascading dropdown data
+app.use('/api/geo-reports', require('./geo-reports'));         // GEO: geofenced attendance reports
+app.use('/api/admin',      require('./admin-locations'));      // GEO: office GPS + location master (before admin-routes)
 app.use('/api/admin',      require('./admin-routes'));
+
+// GEO: an unknown /api path must answer with JSON, never fall through to index.html. (A missing route used to
+// return the web page with HTTP 200, which made downloads look "corrupted" and uploads fail mysteriously.)
+app.use('/api', (req, res) => res.status(404).json({ success: false, message: `API route not found: ${req.method} ${req.originalUrl}` }));
 
 // ── Health check ──────────────────────────────────────
 app.get('/health', (req, res) => res.json({

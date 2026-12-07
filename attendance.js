@@ -10,6 +10,11 @@ router.use(authenticate);
 const REPORT_VIEWERS = authorize('admin', 'manager', 'hr');
 
 router.post('/', async (req, res) => {
+  // GEO: when GEOFENCE_MODE=enforced the old flow (where the browser asserts its own face result) is refused;
+  // attendance must go through /verify-location -> /verify-face -> /submit (see geo-attendance.js).
+  if (require('./geo-utils').geoConfig().mode === 'enforced')
+    return res.status(409).json({ success:false, code:'GEOFENCE_REQUIRED',
+      message:'Attendance must now be marked through the geofenced flow: select the Panchayat Office, verify your location and face.' });
   try {
     const { village,mandal,auditType,designation,notes,gps,faceVerified,faceScore,displayTime } = req.body;
     if (!village||!mandal||!auditType)

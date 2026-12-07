@@ -33,12 +33,17 @@ router.get('/', async (req, res) => {
       FROM face_descriptors f
       JOIN employees e ON e.employee_id=f.employee_id
     `);
+    // GEO SECURITY FIX: previously every logged-in user received EVERY employee's face descriptor, which
+    // would let anyone forge another person's face match. Now the list still shows who is enrolled (the
+    // dashboard counts/badges use that), but the descriptor itself is only returned for the caller's own record.
     res.json({
       success: true,
       data: rows.map(r => ({
         employeeId:  r.employee_id,
         name:        r.name,
-        descriptor:  typeof r.descriptor==='string' ? JSON.parse(r.descriptor) : r.descriptor,
+        descriptor:  r.employee_id === req.user.employeeId
+          ? (typeof r.descriptor==='string' ? JSON.parse(r.descriptor) : r.descriptor)
+          : null,
       }))
     });
   } catch (e) { console.error('GET /faces failed:', e); res.status(500).json({ success:false, message:'Could not load face data' }); }
