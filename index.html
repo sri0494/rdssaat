@@ -865,6 +865,7 @@
                     <div class="nav-item" data-view="leaves" data-roles="admin,hr,manager" onclick="switchView('admin','leaves')"><span class="nav-icon">🗓️</span> Leave Management</div>
                     <div class="nav-item" data-view="locations" data-roles="admin,hr" onclick="switchView('admin','locations')"><span class="nav-icon">🗺️</span> Locations &amp; Offices</div>
                     <div class="nav-item" data-view="georeports" data-roles="admin,hr,manager" onclick="switchView('admin','georeports')"><span class="nav-icon">🛰️</span> GPS Attendance Reports</div>
+                    <div class="nav-item" data-view="emailtest" data-roles="admin" onclick="switchView('admin','emailtest')"><span class="nav-icon">📧</span> Email Test</div>
                     <div class="nav-item" data-view="permissions" data-roles="admin" onclick="switchView('admin','permissions')"><span class="nav-icon">🔐</span> Roles &amp; Permissions</div>
                     <div class="nav-item" data-view="audit" data-roles="admin" onclick="switchView('admin','audit')"><span class="nav-icon">📜</span> Audit Logs</div>
                     <div class="nav-item" data-view="changepw" onclick="switchView('admin','changepw')"><span class="nav-icon">🔑</span> Change Password</div>
@@ -1105,6 +1106,20 @@
                             <div id="grStatus"></div>
                             <div id="grList"></div>
                             <div id="grPager" class="geo-pager"></div>
+                        </div>
+                    </div>
+
+                                        <div class="view" id="adminView-emailtest">
+                        <div class="card">
+                            <div class="card-header">📧 Email Delivery Test</div>
+                            <p class="geo-help">Use this when password-reset or welcome emails are not arriving. The login page always says "sent" (to protect accounts), so this screen shows what really happens when the server tries to send.</p>
+                            <div id="emailCfg"></div>
+                            <button class="submit-btn" onclick="emailCheck()" style="background: linear-gradient(135deg, #2196F3 0%, #1976D2 100%);">Check connection</button>
+                            <div id="emailCheckResult"></div>
+                            <div class="geo-field" style="margin-top:18px;"><label>Send a test email to <small>(must be a registered employee's email, e.g. your own)</small></label>
+                                <input id="emailTo" class="form-input" type="email" placeholder="you@example.com"></div>
+                            <button id="emailSendBtn" class="submit-btn" onclick="emailSendTest()">Send test email</button>
+                            <div id="emailTestResult"></div>
                         </div>
                     </div>
 
@@ -1734,6 +1749,7 @@
                 if (viewId === 'employees') populateManagerDropdown();
                 if (viewId === 'locations') loadLocAdmin();
                 if (viewId === 'georeports') loadGeoReports();
+                if (viewId === 'emailtest') loadEmailDiag();
             }
         }
 
@@ -2494,6 +2510,41 @@
             } finally {
                 btn.disabled = false; btn.textContent = 'Upload & Import';
             }
+        }
+
+        // ══════════════ EMAIL DIAGNOSTICS (admin) ══════════════
+        function emailProblem(d) {
+            return `<b>${geoEsc(d.code || 'Error')}</b> — ${geoEsc(d.message || '')}` + (d.hint ? `<br><br>💡 ${geoEsc(d.hint)}` : '');
+        }
+        async function loadEmailDiag() {
+            $g('emailCheckResult').innerHTML = ''; $g('emailTestResult').innerHTML = '';
+            $g('emailTo').value = (currentUser && currentUser.email) || '';   // always default to the signed-in admin's own address
+            try {
+                const r = await geoFetch('/admin/email/status'); if (!r.ok) throw new Error(r.body.message);
+                const c = r.body.data.config, row = (k, v) => `<div><span>${k}</span><b>${geoEsc(v)}</b></div>`;
+                $g('emailCfg').innerHTML = `<div class="geo-panel">${row('Provider', c.provider === 'none' ? 'none (emails only printed to the log)' : c.provider)}${row('From', c.from)}`
+                    + (c.smtp ? row('SMTP host', c.smtp.host + ':' + c.smtp.port) + row('TLS (secure)', String(c.smtp.secure)) + row('SMTP user', c.smtp.user || '—') + row('Password set', c.smtp.passwordSet ? 'yes' : 'NO') : '')
+                    + (c.apiKeySet !== undefined ? row('API key set', c.apiKeySet ? 'yes' : 'NO') : '') + `</div>`
+                    + (c.renderSmtpWarning ? `<div class="status-message status-error" style="margin-bottom:12px;">⚠️ This server runs on Render and uses SMTP on port ${c.smtp.port}. Render FREE web services block outbound SMTP (ports 25/465/587), so mail will not leave the server. Upgrade the Render instance, or switch to an HTTP email API (set <b>EMAIL_PROVIDER=brevo</b> and <b>BREVO_API_KEY</b>).</div>` : '');
+            } catch (e) { $g('emailCfg').innerHTML = `<div class="status-message status-error">❌ ${geoEsc(e.message)}</div>`; }
+        }
+        async function emailCheck() {
+            $g('emailCheckResult').innerHTML = '<div class="geo-help">Checking…</div>';
+            try {
+                const r = await geoFetch('/admin/email/status?verify=1'); if (!r.ok) throw new Error(r.body.message);
+                const v = r.body.data.verify;
+                $g('emailCheckResult').innerHTML = v.ok ? `<div class="status-message status-success">✅ ${geoEsc(v.message)}</div>` : `<div class="status-message status-error">❌ ${v.provider === 'none' ? geoEsc(v.message) : emailProblem(v)}</div>`;
+            } catch (e) { $g('emailCheckResult').innerHTML = `<div class="status-message status-error">❌ ${geoEsc(e.message)}</div>`; }
+        }
+        async function emailSendTest() {
+            const to = $g('emailTo').value.trim(); if (!to) return showMsg('emailTestResult', '⚠️ Enter an email address', 'error');
+            const btn = $g('emailSendBtn'); btn.disabled = true; btn.textContent = 'Sending…'; $g('emailTestResult').innerHTML = '';
+            try {
+                const r = await geoFetch('/admin/email/test', { method: 'POST', body: JSON.stringify({ to }) });
+                if (r.ok) $g('emailTestResult').innerHTML = `<div class="status-message ${r.body.devMode ? 'status-info' : 'status-success'}">${r.body.devMode ? 'ℹ️' : '✅'} ${geoEsc(r.body.message)}</div>`;
+                else $g('emailTestResult').innerHTML = `<div class="status-message status-error">❌ ${r.body.error ? emailProblem(r.body.error) : geoEsc(r.body.message)}</div>`;
+            } catch (e) { $g('emailTestResult').innerHTML = `<div class="status-message status-error">❌ ${geoEsc(e.message)}</div>`; }
+            finally { btn.disabled = false; btn.textContent = 'Send test email'; }
         }
 
         // ══════════════ LOCATIONS & OFFICES (admin / HR) ══════════════

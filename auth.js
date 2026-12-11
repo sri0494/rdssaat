@@ -78,7 +78,11 @@ router.post('/forgot-password', async (req, res) => {
       `SELECT employee_id, email FROM employees WHERE LOWER(email)=LOWER($1) AND is_active=true`,
       [email]
     );
-    if (!rows.length) return res.json(GENERIC); // don't reveal non-existence
+    if (!rows.length) {
+      // MAIL: the client always gets the generic reply, but the SERVER LOG should say why nothing was sent
+      console.log('forgot-password: no ACTIVE employee has that email (nothing sent). Check employees.email / is_active.');
+      return res.json(GENERIC); // don't reveal non-existence
+    }
 
     const user = rows[0];
     const rawToken  = crypto.randomBytes(32).toString('hex');

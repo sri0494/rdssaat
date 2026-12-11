@@ -285,6 +285,19 @@ const ok = (name, cond, extra) => { if (cond) pass++; else { failN++; failures.p
   const att = (await db.query(`SELECT COUNT(*)::int c FROM attendance WHERE attendance_source='legacy'`)).rows[0].c; ok('legacy rows keep attendance_source=legacy', att >= 1);
 
 
+  // ═════════ 12b. email diagnostics ═════════
+  r = await call('GET', '/api/admin/email/status', T.hr); ok('email status is admin-only (403 for HR)', r.status === 403, r);
+  r = await call('GET', '/api/admin/email/status', T.admin); ok('email status (no provider configured)', r.status === 200 && r.body.data.config.provider === 'none', r.body);
+  r = await call('POST', '/api/admin/email/test', T.admin, { to: 'nobody@elsewhere.com' }); ok('test email only to a registered employee (anti-relay)', r.status === 400, r);
+  r = await call('POST', '/api/admin/email/test', T.admin, { to: 'admin@x.in' }); ok('no provider → says nothing was sent (dev mode), not "sent"', r.status === 200 && r.body.devMode === true, r.body);
+  Object.assign(process.env, { SMTP_HOST: '127.0.0.1', SMTP_PORT: '1', SMTP_SECURE: 'false' }); console.log = () => {}; console.error = () => {};
+  r = await call('GET', '/api/admin/email/status?verify=1', T.admin); const r2 = await call('POST', '/api/admin/email/test', T.admin, { to: 'admin@x.in' });
+  console.log = origLog;
+  ok('unreachable SMTP: verify reports the real error + hint', r.body.data.verify.ok === false && /ECONNREFUSED|ETIMEDOUT|ECONNECTION|ESOCKET/.test(r.body.data.verify.code) && /Could not connect/.test(r.body.data.verify.hint), r.body.data.verify);
+  ok('unreachable SMTP: test email returns 502 with the real error (never a fake "sent")', r2.status === 502 && r2.body.success === false && r2.body.error.hint, r2.body);
+  ok('forgot-password still answers generically even though sending fails', (await call('POST', '/api/auth/forgot-password', null, { email: 'emp1@x.in' })).status === 200);
+  process.env.SMTP_HOST = ''; delete process.env.SMTP_PORT; delete process.env.SMTP_SECURE;
+
   // ═════════ 13. FRONT-END (jsdom): real index.html logic against the real API ═════════
   const UI_HTML = process.env.UI_HTML || (!madeStub ? idxPath : null);   // front-end test runs when a real index.html is present
   if (UI_HTML) {
@@ -305,14 +318,14 @@ const ok = (name, cond, extra) => { if (cond) pass++; else { failN++; failures.p
         then(res) { faceCalls.n++; const h = [1.5, 1.5, 0.75, 0.75, 1.5, 1.5][mockEye++ % 6];   // EAR 0.30 → 0.15 → 0.30 = one blink
           res({ landmarks: { getLeftEye: () => eye(h), getRightEye: () => eye(h) }, descriptor: Float32Array.from(face.emp1.map((x) => x + (Math.random() - 0.5) * 0.01)) }); } }; return chain; } };
     w.localStorage.setItem('rdssaat_token', T.emp1);
-    try { w.eval(script); } catch (e) { ok('index.html inline script evaluates in a browser-like env', false, e.message); }
+    try { w.eval(script + '\nwindow.__setUser = (u, r) => { currentUser = u; currentRole = r; };\nwindow.__setModels = (v) => { modelsLoaded = v; };'); } catch (e) { ok('index.html inline script evaluates in a browser-like env', false, e.message); }
     const ev = (code) => w.eval(`(async()=>{ ${code} })()`);
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const doc = w.document, val = (id) => doc.getElementById(id).value, text = (id) => doc.getElementById(id).textContent;
     const optionLabels = (dl) => [...doc.getElementById(dl).querySelectorAll('option')].map((o) => o.value);
     const pick = async (inputId, idx, label) => { doc.getElementById(inputId).value = label; await ev(`geoOnInput(${idx})`); await sleep(250); };
 
-    await ev(`currentUser={employeeId:'emp1',name:'Emp One',designation:'Auditor'}; currentRole='employee'; await geoInit();`); await sleep(400);
+    await ev(`__setUser({employeeId:'emp1',name:'Emp One',designation:'Auditor'}, 'employee'); await geoInit();`); await sleep(400);
     ok('UI: geofenced card shown (mode optional), legacy card still present', !doc.getElementById('geoAttCard').classList.contains('hidden') && !doc.getElementById('legacyAttCard').classList.contains('hidden'));
     ok('UI: state defaults to Andhra Pradesh', doc.getElementById('geoState').selectedOptions[0].textContent === 'Andhra Pradesh', doc.getElementById('geoState').innerHTML);
     ok('UI: districts loaded for the state; mandal/GP/office disabled', optionLabels('geoDistrictDl').length === 2 && doc.getElementById('geoMandal').disabled && doc.getElementById('geoGp').disabled && doc.getElementById('geoOffice').disabled, optionLabels('geoDistrictDl'));
@@ -340,7 +353,7 @@ const ok = (name, cond, extra) => { if (cond) pass++; else { failN++; failures.p
     await ev(`await geoVerifyLocation()`);
     ok('UI: inside geofence → location verified, distance shown, face unlocked', /Verified/.test(text('geoLocResult')) && !doc.getElementById('geoFaceBtn').disabled && /^(8\d|9\d) m$/.test(text('geoDist')), [text('geoLocResult'), text('geoDist')]);
     ok('UI: submit box locked until face passes', doc.getElementById('geoSubmitBox').classList.contains('hidden'));
-    await ev(`modelsLoaded = true; await geoStartFace()`);
+    await ev(`__setModels(true); await geoStartFace()`);
     ok('UI: blink liveness + server face match → face verified, submit box appears', /Verified/.test(text('geoFaceResult')) && !doc.getElementById('geoSubmitBox').classList.contains('hidden'), [text('geoFaceResult'), doc.getElementById('geoStatus').textContent]);
     doc.getElementById('geoAuditType').value = 'MGNREGA';
     await ev(`await geoSubmit()`); await sleep(200);
@@ -354,12 +367,21 @@ const ok = (name, cond, extra) => { if (cond) pass++; else { failN++; failures.p
     ok('UI: off mode keeps the geofenced card hidden', doc.getElementById('geoAttCard').classList.contains('hidden'));
     process.env.GEOFENCE_MODE = 'optional';
     // admin screens render against the real API
-    await ev(`currentUser={employeeId:'admin',name:'Admin'}; currentRole='admin'; localStorage.setItem('rdssaat_token', ${JSON.stringify(T.admin)});`);
+    await ev(`__setUser({employeeId:'admin',name:'Admin'}, 'admin'); localStorage.setItem('rdssaat_token', ${JSON.stringify(T.admin)});`);
     await ev(`loadLocAdmin()`); await sleep(600);
     ok('UI admin: summary tiles + office table render', doc.getElementById('locSummary').children.length >= 6 && /Kolanukonda GP Bhavan/.test(doc.getElementById('locOfficeList').textContent) && /verified/.test(doc.getElementById('locOfficeList').textContent));
     await ev(`document.getElementById('grMode').value='failed'; await grLoad(1)`); await sleep(500);
     ok('UI admin: failed-attempts report renders reasons', /outside geofence/i.test(doc.getElementById('grList').textContent) && doc.getElementById('grSummary').children.length >= 6, doc.getElementById('grList').textContent.slice(0, 120));
     await ev(`document.getElementById('grMode').value='attendance'; await grLoad(1)`); await sleep(400);
+    // email diagnostics screen
+    await ev(`__setUser({employeeId:'admin',name:'Admin',email:'admin@x.in'}, 'admin'); await loadEmailDiag();`); await sleep(400);
+    ok('UI admin: Email Test shows provider status and prefilled address', /Provider/.test(doc.getElementById('emailCfg').textContent) && val('emailTo') === 'admin@x.in', val('emailTo'));
+    await ev(`await emailSendTest()`); await sleep(400);
+    ok('UI admin: sending a test with no provider says nothing was sent', /nothing was sent|printed to the server log/i.test(doc.getElementById('emailTestResult').textContent), doc.getElementById('emailTestResult').textContent);
+    Object.assign(process.env, { SMTP_HOST: '127.0.0.1', SMTP_PORT: '1' }); const sl = console.log, se = console.error; console.log = () => {}; console.error = () => {};
+    await ev(`await emailCheck()`); await ev(`await emailSendTest()`); await sleep(300); console.log = sl; console.error = se;
+    ok('UI admin: connection problem is explained in plain English', /Could not connect/.test(doc.getElementById('emailCheckResult').textContent) && /Could not connect/.test(doc.getElementById('emailTestResult').textContent), doc.getElementById('emailTestResult').textContent.slice(0, 160));
+    process.env.SMTP_HOST = ''; delete process.env.SMTP_PORT;
     ok('UI admin: successful attendance report shows attendance district separately from posting', /posted Guntur|posted Krishna/.test(doc.getElementById('grList').textContent), doc.getElementById('grList').textContent.slice(0, 160));
   }
 

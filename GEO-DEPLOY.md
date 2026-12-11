@@ -56,3 +56,37 @@ Download it from Admin → Locations & Offices. Re-importing is safe (matched by
 - Haversine on a sphere differs from the WGS-84 ellipsoid by ≤0.3 % (≈1.5 m at 500 m).
 - Employees do not receive office coordinates (only distance) — a deliberate hardening versus the spec's step 3.
 - Imports run in one request: up to 25,000 rows / 15 MB; split bigger files.
+
+---
+# Email not arriving? (forgot password / invites)
+
+**Why it looks "sent" but isn't:** `auth.js` always answers "check your email" (so nobody can probe which emails exist), even when no account matches or the SMTP send fails. The truth is in the server log and in the new **Admin → Email Test** screen.
+
+**Most likely cause on Render:** FREE web services block outbound SMTP ports 25/465/587 (since 26 Sep 2025). Paid instances allow 465/587 (never 25). GMass working proves your Gmail credentials are fine, not that Render can reach Gmail.
+
+## 1. Triage in Neon (30 seconds)
+```sql
+-- Did the click reach the "send" step? A new row appears per request (max one per account per minute)
+SELECT employee_id, created_at, used, expires_at FROM password_reset_tokens ORDER BY id DESC LIMIT 5;
+-- Does an ACTIVE account exist for the email you typed?
+SELECT employee_id, email, is_active FROM employees WHERE LOWER(email) = LOWER('you@example.com');
+-- Who has no email at all? (migrate.js creates the admin WITHOUT an email)
+SELECT employee_id, name FROM employees WHERE email IS NULL OR email = '';
+-- Give the admin a real email
+UPDATE employees SET email = 'you@yourdomain.com' WHERE employee_id = 'admin';
+```
+- **No new token row** → no active employee has that email (fix the data above).
+- **New token row, no mail** → the account was found; the SEND failed (transport problem) → step 2.
+
+## 2. See the real error
+Deploy, then Render → Logs. At startup you'll see `📧 Email check: OK …` or `PROBLEM … HINT: …`. Each send logs `[mail] … delivered via …` or `FAILED … HINT …`.
+In the app: **Admin → Email Test → Check connection / Send test email** shows the same error in plain English.
+
+## 3. Fix (pick one)
+**A. Keep Gmail SMTP** → upgrade the Render service to a paid instance. Env: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_SECURE=false`, `SMTP_USER=<full gmail>`, `SMTP_PASS=<16-char App Password, no spaces>`, `SMTP_FROM=RD-SSAAT <same gmail>`.
+**B. Free plan → HTTP email API (port 443, not blocked):**
+1. Create a Brevo account → *Senders & IP* → add and verify your sender address (a domain address such as noreply@yourdomain is best; a @gmail.com sender may land in spam).
+2. *SMTP & API → API keys* → create a key.
+3. Render env: `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY=<key>`, `SMTP_FROM=RD-SSAAT <verified sender>`. (Resend works too: `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and a verified domain.)
+4. Redeploy → Admin → Email Test → Send test email. Check the spam folder on the first try.
+Brevo's free plan has a daily sending cap — check their current limits.

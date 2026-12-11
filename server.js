@@ -85,6 +85,7 @@ app.use('/api/attendance', require('./attendance'));
 app.use('/api/leaves',     require('./leaves'));
 app.use('/api/locations',  require('./locations'));            // GEO: cascading dropdown data
 app.use('/api/geo-reports', require('./geo-reports'));         // GEO: geofenced attendance reports
+app.use('/api/admin/email', require('./email-test'));          // MAIL: admin-only email diagnostics
 app.use('/api/admin',      require('./admin-locations'));      // GEO: office GPS + location master (before admin-routes)
 app.use('/api/admin',      require('./admin-routes'));
 
@@ -128,6 +129,10 @@ app.listen(PORT, () => {
   console.log('🌍  Env     :', process.env.NODE_ENV || 'development');
   console.log('📡  API     : http://localhost:' + PORT + '/api');
   console.log('🌐  App     : http://localhost:' + PORT);
+  // MAIL: state at startup whether email can really be sent (look for this in the Render logs)
+  const mail = require('./mailer');
+  console.log('📧  Email   :', JSON.stringify(mail.configSummary()));
+  mail.verifyMail().then((r) => console[r.ok ? 'log' : 'warn'](`📧  Email check: ${r.ok ? 'OK — ' + r.message : 'PROBLEM — ' + r.provider + ' ' + (r.code || '') + ' ' + (r.message || '') + (r.hint ? '\n    HINT: ' + r.hint : '')}`));
   console.log('');
 });
 
