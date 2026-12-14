@@ -324,11 +324,17 @@ const ok = (name, cond, extra) => { if (cond) pass++; else { failN++; failures.p
     const faceCalls = { n: 0 };
     w.navigator.geolocation = { watchPosition: (ok) => { setTimeout(() => ok(pos), 10); return 1; }, clearWatch() {} };
     w.navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) };
+    w.__liveMode = 'blink';
+    const P0 = () => { const P = Array.from({ length: 68 }, () => ({ x: 0, y: 0 })); P[36] = { x: 0, y: 0 }; P[45] = { x: 10, y: 0 }; P[30] = { x: 5, y: 5 }; return P; };
     w.faceapi = { nets: { tinyFaceDetector: { loadFromUri: async () => {} }, faceLandmark68Net: { loadFromUri: async () => {} }, faceRecognitionNet: { loadFromUri: async () => {} } },
       TinyFaceDetectorOptions: function () {},
       detectSingleFace: () => { const chain = { withFaceLandmarks: () => chain, withFaceDescriptor: () => chain,
-        then(res) { faceCalls.n++; const h = [1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 0.75, 0.75, 1.5, 1.5, 1.5, 1.5][mockEye++ % 12];   // EAR 0.30 ×6, 0.15 ×2, 0.30 = one blink
-          res({ landmarks: { getLeftEye: () => eye(h), getRightEye: () => eye(h) }, descriptor: Float32Array.from(face.emp1.map((x) => x + (Math.random() - 0.5) * 0.01)) }); } }; return chain; } };
+        then(res) { faceCalls.n++; const k = mockEye++; const mode = w.__liveMode; const P = P0();
+          let h = 1.5;                                                                              // EAR 0.30 (eyes open)
+          if (mode === 'blink') h = [1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 0.75, 0.75, 1.5, 1.5, 1.5, 1.5][k % 12];   // one blink
+          if (mode === 'turn') P[30] = { x: 5 + 3.2 * Math.sin(k / 2), y: 5 };                      // head swings left/right
+          if (mode === 'none') h = 1.5 + 0.02 * Math.sin(k);                                        // a still photo: tiny jitter only
+          res({ landmarks: { getLeftEye: () => eye(h), getRightEye: () => eye(h), positions: P }, descriptor: Float32Array.from(face.emp1.map((x) => x + (Math.random() - 0.5) * 0.01)) }); } }; return chain; } };
     Object.defineProperty(w.HTMLMediaElement.prototype, 'readyState', { get: () => 4 }); Object.defineProperty(w.HTMLVideoElement.prototype, 'videoWidth', { get: () => 640 }); w.HTMLMediaElement.prototype.play = async () => {};
     w.localStorage.setItem('rdssaat_token', T.emp1);
     try { w.eval(script + '\nwindow.__setUser = (u, r) => { currentUser = u; currentRole = r; };\nwindow.__setModels = (v) => { modelsLoaded = v; };'); } catch (e) { ok('index.html inline script evaluates in a browser-like env', false, e.message); }
@@ -348,12 +354,23 @@ const ok = (name, cond, extra) => { if (cond) pass++; else { failN++; failures.p
     ok('blink: works for wide eyes (open EAR 0.42)', blink([...rep_(0.42, 7), 0.20, 0.42]) === true);
     ok('blink: a single closed frame at low phone fps is enough', blink([...rep_(0.30, 6), 0.13, 0.30]) === true);
     ok('blink: a partial blink (frame at 70% openness) counts', blink([...rep_(0.30, 7), 0.21, 0.30]) === true);
+    ok('blink: a WEAK landmark response (only a 14% dip) still counts', blink([...rep_(0.30, 7), 0.26, 0.30]) === true);
     ok('no blink: steady eyes with ±4% landmark noise never triggers', blink(wob(0.30, 80, 0.04)) === false);
-    ok('no blink: squinting to 85% does not trigger', blink([...rep_(0.30, 7), ...rep_(0.255, 4), 0.30]) === false);
+    ok('no blink: steady eyes with ±8% landmark noise never triggers', blink(wob(0.30, 80, 0.08)) === false);
+    ok('no blink: a slight squint (8% dip) does not trigger', blink([...rep_(0.30, 7), ...rep_(0.276, 4), 0.30]) === false);
     ok('no blink: eyes closed and kept closed does not pass until they re-open', blink([...rep_(0.30, 7), ...rep_(0.10, 25)]) === false);
     ok('no blink: a single noisy spike does not create a false blink', blink([...rep_(0.30, 7), 0.50, ...rep_(0.30, 12)]) === false);
     ok('no blink: garbage landmarks (tiny EAR) keep it calibrating', blink(rep_(0.02, 30)) === false);
     ok('blink during calibration is absorbed, a later real blink still passes', blink([0.30, 0.15, 0.30, 0.30, 0.30, ...rep_(0.30, 6)]) === false && blink([0.30, 0.15, 0.30, 0.30, 0.30, ...rep_(0.30, 6), 0.14, 0.30]) === true);
+    // head turn
+    const turned = (seq) => { const t = w.geoTurnTracker(); return seq.some((y) => t.push(y).done); };
+    ok('turn: swinging the head left then right is detected', turned([0, 0.1, 0.2, 0.15, -0.1, -0.2]) === true);
+    ok('turn: a one-direction slow turn is detected', turned([0, 0.08, 0.17, 0.3]) === true);
+    ok('no turn: a still head with ±0.03 jitter never triggers', turned(wob(0.0, 80, 1).map((v) => v * 0.03 / 1)) === false);
+    ok('no turn: fewer than 4 frames cannot pass', turned([0, 0.5]) === false);
+    const pts = (nx, deg) => { const r = deg * Math.PI / 180, rot = (p) => ({ x: p.x * Math.cos(r) - p.y * Math.sin(r), y: p.x * Math.sin(r) + p.y * Math.cos(r) }); const P = Array(68).fill({ x: 0, y: 0 }); P[36] = rot({ x: 0, y: 0 }); P[45] = rot({ x: 10, y: 0 }); P[30] = rot({ x: nx, y: 5 }); return P; };
+    ok('yaw: frontal face reads 0, turned face reads the offset', Math.abs(w.geoYaw(pts(5, 0))) < 1e-9 && Math.abs(w.geoYaw(pts(8, 0)) - 0.3) < 1e-9);
+    ok('yaw: tilting the head sideways (roll 30°) does NOT look like a turn', Math.abs(w.geoYaw(pts(5, 30))) < 1e-9 && Math.abs(w.geoYaw(pts(8, 30)) - 0.3) < 1e-9);
     await ev(`__setUser({employeeId:'emp1',name:'Emp One',designation:'Auditor'}, 'employee'); await geoInit();`); await sleep(400);
     ok('UI: geofenced card shown (mode optional), legacy card still present', !doc.getElementById('geoAttCard').classList.contains('hidden') && !doc.getElementById('legacyAttCard').classList.contains('hidden'));
     ok('UI: state defaults to Andhra Pradesh', doc.getElementById('geoState').selectedOptions[0].textContent === 'Andhra Pradesh', doc.getElementById('geoState').innerHTML);
@@ -382,11 +399,20 @@ const ok = (name, cond, extra) => { if (cond) pass++; else { failN++; failures.p
     await ev(`await geoVerifyLocation()`);
     ok('UI: inside geofence → location verified, distance shown, face unlocked', /Verified/.test(text('geoLocResult')) && !doc.getElementById('geoFaceBtn').disabled && /^(8\d|9\d) m$/.test(text('geoDist')), [text('geoLocResult'), text('geoDist')]);
     ok('UI: submit box locked until face passes', doc.getElementById('geoSubmitBox').classList.contains('hidden'));
-    await ev(`__setModels(true); await geoStartFace()`);
+    w.GEO_LIVENESS_MS = 700;                                    // keep the simulated scan short
+    w.__liveMode = 'none'; mockEye = 0; await ev(`__setModels(true); await geoStartFace()`);
+    ok('UI: no blink and no head movement (a still photo) → blocked, with measured diagnostics', /no blink or head movement/.test(doc.getElementById('geoStatus').textContent) && /scan: \d+ frames/.test(doc.getElementById('geoStatus').textContent) && doc.getElementById('geoSubmitBox').classList.contains('hidden'), doc.getElementById('geoStatus').textContent);
+    ok('UI: retry button offered after a failed liveness scan', /Try Face Verification Again/.test(doc.getElementById('geoFaceBtn').textContent) && !doc.getElementById('geoFaceBtn').disabled);
+    w.__liveMode = 'blink'; mockEye = 0; await ev(`await geoStartFace()`);
     ok('UI: blink liveness + server face match → face verified, submit box appears', /Verified/.test(text('geoFaceResult')) && !doc.getElementById('geoSubmitBox').classList.contains('hidden'), [text('geoFaceResult'), doc.getElementById('geoStatus').textContent]);
     doc.getElementById('geoAuditType').value = 'MGNREGA';
     await ev(`await geoSubmit()`); await sleep(200);
     const rowUI = (await db.query(`SELECT * FROM attendance WHERE employee_id='emp1' AND attendance_source='geofence' ORDER BY id DESC LIMIT 1`)).rows[0];
+    // head-turn alone (no blink) also passes liveness — verified up to the face step (the duplicate-window rule blocks a 2nd submit here)
+    pos = { coords: { latitude: north(lat0, 70), longitude: lng0, accuracy: 10 }, timestamp: Date.now() };
+    await ev(`await geoVerifyLocation()`); w.__liveMode = 'turn'; mockEye = 0; await ev(`await geoStartFace()`);
+    ok('UI: a slow head turn (no blink) passes liveness and unlocks submit', /Verified/.test(text('geoFaceResult')) && !doc.getElementById('geoSubmitBox').classList.contains('hidden'), [text('geoFaceResult'), doc.getElementById('geoStatus').textContent]);
+    await ev(`geoResetVerification()`);
     ok('UI: Mark Attendance writes a server-verified geofence row', rowUI && rowUI.office_name === 'Kolanukonda GP Bhavan' && rowUI.audit_type === 'MGNREGA', rowUI);
     ok('UI: flow resets after success; history refreshed', doc.getElementById('geoVerifyBtn').disabled === false && /Kolanukonda GP Bhavan/.test(doc.getElementById('geoHistory').textContent), doc.getElementById('geoHistory').textContent);
     // mode: enforced hides the old card

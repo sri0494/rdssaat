@@ -102,3 +102,13 @@ Brevo's free plan has a daily sending cap — check their current limits.
 
 # Mobile layout
 Fixed at 390 px width on: employee geofence card, Locations & Offices (tiles, import, table, editor), GPS reports, Email Test. The page no longer scrolls sideways. Existing older screens were not re-audited. See `screenshots/` for before/after.
+
+---
+## Update — liveness is now "blink OR slow head turn" (replaces blink-only)
+Field result: the blink-only check found the face but missed real blinks on a phone (phone cameras give few frames per second and the face landmarks barely move when the eyelid closes). The check now passes on **either** a blink (dip of ≥12 % below this person's own open-eye level, then re-open) **or** a slow head turn (nose-tip sideways swing ≥ 0.28 of the eye span; tilting the head does not count). On failure the screen prints what it measured, e.g. `scan: 24 frames (4.8/s), lowest eye openness 93%, head movement 6%` — send those numbers if it still fails and the thresholds can be tuned from real data.
+Staff instruction: *keep your whole face in the frame, then blink once — or slowly turn your head left and right.*
+Emergency switch unchanged: `LIVENESS_REQUIRED=false` in Render.
+Security note: both signals stop a still photo, not a replayed video. The server-side face match and the GPS geofence remain the main controls.
+
+## Update — Employee Management list on phones
+Edit/Delete buttons used to spill past the card. Rows now stack: details, status badge, then Edit | Delete side by side. Other older list screens were not audited.

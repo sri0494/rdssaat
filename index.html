@@ -621,6 +621,16 @@
         .geo-flag { display: inline-block; background: #FFF3CD; color: #856404; border-radius: 10px; padding: 1px 8px; margin: 1px 2px 1px 0; font-size: 11px; }
         @media (max-width: 480px) { .geo-two { grid-template-columns: 1fr; } }
 
+        /* Employee list rows (existing screen): on a phone the info column and the Edit/Delete buttons were forced side by side
+           and the buttons spilled past the card. Stack them instead. */
+        .employee-info { min-width: 0; overflow-wrap: anywhere; }
+        @media (max-width: 767px) {
+            .employee-item { flex-direction: column; align-items: stretch; gap: 10px; }
+            .employee-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+            .employee-actions .badge { grid-column: 1 / -1; justify-self: start; }
+            .employee-actions button { min-width: 0; padding-top: 10px !important; padding-bottom: 10px !important; }
+        }
+
         /* ── mobile + alignment fixes for the new screens ──
            The app's .form-input is designed to sit inside an .input-wrapper pill and reserves 60px on the right for an
            icon, which clipped long names. These fields stand alone, so they get their own full-width pill style. */
@@ -2974,24 +2984,39 @@
             if (!geo.faceOk) $g('geoLocResult').textContent = `✅ Verified (valid ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')})`;
         }
 
-        // ── Blink liveness ──
-        // Eye aspect ratio (EAR) from the 68 face landmarks. The detector works on RELATIVE eye openness (compared with this
-        // person's own open-eye level, measured live), so it does not depend on the exact EAR scale of a given phone, camera
-        // or face. Phone cameras only give a few frames per second, so even ONE clearly-closing frame followed by the eyes
-        // re-opening counts as a blink. A still photo never changes, so it never passes. (A replayed video could — this is a
-        // basic check, not a certified liveness product.)
+        // ── Liveness: a blink OR a slow head turn (whichever the person does first) ──
+        // Basic anti-photo check. Both signals are RELATIVE (measured against this person's own face in this session), so they do not
+        // depend on the camera, phone or lighting scale, and they tolerate the few frames/second a phone manages. A still photo
+        // produces neither. A replayed video could — this is not a certified liveness product; the server-side face match and
+        // the GPS geofence are the main protections.
         function geoEar(p) { const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); return (d(p[1], p[5]) + d(p[2], p[4])) / (2 * d(p[0], p[3])); }
+
+        // Head yaw from the 68 landmarks: sideways offset of the nose tip from the eye midpoint, measured ALONG the eye line and divided
+        // by the eye span, so tilting the head sideways (roll) does not count as turning it.
+        function geoYaw(pos) {
+            const L = pos[36], R = pos[45], N = pos[30];
+            const ex = R.x - L.x, ey = R.y - L.y, span = Math.hypot(ex, ey) || 1;
+            return (((N.x - (L.x + R.x) / 2) * ex + (N.y - (L.y + R.y) / 2) * ey) / span) / span;
+        }
+        function geoTurnTracker() {
+            let min = Infinity, max = -Infinity, n = 0;
+            return { push(yaw) { n++; min = Math.min(min, yaw); max = Math.max(max, yaw); const swing = max - min; return { done: n >= 4 && swing >= 0.28, swing }; } };
+        }
         function geoBlinkTracker() {
-            let base = 0, n = 0, dipped = false;
+            let base = 0, n = 0, dipped = false, lowest = 1; const init = [];
             return {
                 push(ear) {
                     n++;
-                    if (n <= 5 || base < 0.08) { base = Math.max(base, ear); return { done: false, calibrating: true, ratio: 1 }; }   // learn "eyes open"
-                    if (ear > base) base = base * 0.8 + ear * 0.2;                 // eyes open wider → follow smoothly (one noisy spike can't dominate)
-                    const ratio = ear / base;
-                    if (ratio < 0.8) dipped = true;                                  // eyes closing (≥20% below their open level)
-                    else if (dipped && ratio > 0.9) return { done: true, calibrating: false, ratio };   // …and re-opened → one blink
-                    return { done: false, calibrating: false, ratio };
+                    if (n <= 3 || base < 0.08) {                                   // learn this person's open-eye level (median of the first frames)
+                        init.push(ear); if (init.length > 5) init.shift();
+                        base = init.slice().sort((a, b) => a - b)[Math.floor(init.length / 2)];
+                        return { done: false, calibrating: true, ratio: 1, lowest };
+                    }
+                    const ratio = ear / base; lowest = Math.min(lowest, ratio);
+                    if (ratio > 0.93) base = base * 0.9 + ear * 0.1;               // clearly open → follow slow drift (distance, lighting)
+                    if (ratio < 0.88) dipped = true;                               // eyes closing (≥12% below their open level)
+                    else if (dipped && ratio > 0.94) return { done: true, calibrating: false, ratio, lowest };   // …and re-opened → one blink
+                    return { done: false, calibrating: false, ratio, lowest };
                 },
             };
         }
@@ -3000,21 +3025,25 @@
             const end = Date.now() + 5000;
             while (Date.now() < end && !(video.readyState >= 2 && video.videoWidth > 0)) await new Promise(r => setTimeout(r, 100));
         }
-        async function geoWaitBlink(video, ms) {
+        async function geoWaitLive(video, ms) {
             const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.4 });   // small input = more frames/second on phones
-            const tracker = geoBlinkTracker(), end = Date.now() + ms; let faceSeen = false;
+            const blink = geoBlinkTracker(), turn = geoTurnTracker(), t0 = Date.now(), end = t0 + ms;
+            let frames = 0, faceSeen = false, lowest = 1, swing = 0;
+            const stats = () => ({ frames, fps: Math.round(frames / Math.max(1, (Date.now() - t0) / 1000) * 10) / 10, lowestEyePct: Math.round(lowest * 100), headSwingPct: Math.round(swing * 100) });
             while (Date.now() < end && geo.stream) {
                 const det = await faceapi.detectSingleFace(video, opts).withFaceLandmarks();
                 if (det) {
-                    faceSeen = true;
+                    faceSeen = true; frames++;
                     const ear = (geoEar(det.landmarks.getLeftEye()) + geoEar(det.landmarks.getRightEye())) / 2;
-                    const s = tracker.push(ear);
-                    $g('geoFaceResult').textContent = s.calibrating ? 'Face found — keep your eyes open…' : `Blink now — eyes ${Math.min(100, Math.round(s.ratio * 100))}% open`;
-                    if (s.done) return { blinked: true, faceSeen };
+                    const b = blink.push(ear), t = turn.push(geoYaw(det.landmarks.positions));
+                    lowest = Math.min(lowest, b.lowest); swing = t.swing;
+                    $g('geoFaceResult').textContent = b.calibrating ? 'Face found — look at the camera…' : `Blink once or turn your head slowly · eyes ${Math.min(100, Math.round(b.ratio * 100))}% · head ${Math.round(t.swing * 100)}%`;
+                    if (b.done) return { passed: true, how: 'blink', faceSeen, stats: stats() };
+                    if (t.done) return { passed: true, how: 'turn', faceSeen, stats: stats() };
                 } else $g('geoFaceResult').textContent = 'Looking for your face…';
                 await new Promise(r => requestAnimationFrame(r));
             }
-            return { blinked: false, faceSeen };
+            return { passed: false, faceSeen, stats: stats() };
         }
 
         function geoStopCam() {
@@ -3034,14 +3063,15 @@
                 $g('geoFaceResult').textContent = 'Scanning…';
                 let blinked = false;
                 if (geo.ver.challenge === 'blink') {
-                    geoMsg('👁️ Look at the camera with your whole face in the frame, then <b>blink once</b>…', 'info');
-                    const res = await geoWaitBlink(video, 20000);
-                    blinked = res.blinked;
+                    geoMsg('👁️ Keep your whole face in the frame, then <b>blink once</b> — or <b>slowly turn your head left and right</b>…', 'info');
+                    const res = await geoWaitLive(video, window.GEO_LIVENESS_MS || 20000);
+                    blinked = res.passed;
                     if (!blinked) {
                         geoStopCam();
-                        $g('geoFaceResult').textContent = res.faceSeen ? 'Blink not detected' : 'No face found';
+                        const st = res.stats;
+                        $g('geoFaceResult').textContent = res.faceSeen ? 'Movement not detected' : 'No face found';
                         geoMsg(res.faceSeen
-                            ? '❌ Your face was found but no blink was detected. Look straight at the camera and blink slowly once (avoid glare on glasses), then try again.'
+                            ? `❌ Your face was found but no blink or head movement was detected. Look at the camera, blink slowly once, or turn your head slowly left then right, then try again.<br><small style="opacity:.7">scan: ${st.frames} frames (${st.fps}/s), lowest eye openness ${st.lowestEyePct}%, head movement ${st.headSwingPct}%</small>`
                             : '❌ Your face was not found. Hold the phone at eye level in good light with your whole face in the frame, then try again.', 'error');
                         $g('geoFaceBtn').disabled = false; $g('geoFaceBtn').textContent = 'Try Face Verification Again'; return;
                     }
@@ -3053,7 +3083,7 @@
                 if (!det) { $g('geoFaceResult').textContent = 'No face found'; geoMsg('❌ No face detected. Face the camera in good light and try again.', 'error'); $g('geoFaceBtn').disabled = false; $g('geoFaceBtn').textContent = 'Try Face Verification Again'; return; }
                 const r = await geoFetch('/attendance/verify-face', { method: 'POST', body: JSON.stringify({
                     verificationId: geo.ver.id, descriptor: Array.from(det.descriptor),
-                    liveness: { challenge: geo.ver.challenge, passed: geo.ver.challenge ? blinked : undefined } }) });
+                    liveness: { challenge: geo.ver.challenge, passed: geo.ver.challenge ? blinked : undefined } }) });   // challenge id 'blink' = the blink-or-head-turn check
                 if (!r.ok) {
                     const reason = r.body.data && r.body.data.reason;
                     geoMsg('❌ ' + geoEsc(r.body.message), 'error');
