@@ -90,3 +90,15 @@ In the app: **Admin → Email Test → Check connection / Send test email** show
 3. Render env: `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY=<key>`, `SMTP_FROM=RD-SSAAT <verified sender>`. (Resend works too: `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and a verified domain.)
 4. Redeploy → Admin → Email Test → Send test email. Check the spam folder on the first try.
 Brevo's free plan has a daily sending cap — check their current limits.
+
+---
+# Face / blink check fails on a phone ("No blink detected")
+
+**What changed:** the blink detector now learns each person's own open-eye level and treats a clear dip + re-open as a blink (one closed frame is enough, because phone cameras only give a few frames per second). It also waits for the camera video to be playing, and it now says which part failed: **"No face found"** (hold the phone at eye level, whole face in frame, good light) vs **"Face found but no blink"** (look straight at the camera, blink slowly once, no glare on glasses). While scanning it shows live feedback ("Blink now — eyes 92% open").
+
+**Emergency switch (no redeploy of code):** if some phones still fail, set `LIVENESS_REQUIRED=false` in Render and redeploy/restart. Attendance then needs location + face match only; rows record liveness as *not checked* (NULL), never "passed". Turn it back on later. A wrong face is still rejected.
+
+**Tuning data:** if it still fails on a specific phone, note the live "eyes NN% open" value shown while blinking and the "No face found / no blink" message — that tells which part to adjust.
+
+# Mobile layout
+Fixed at 390 px width on: employee geofence card, Locations & Offices (tiles, import, table, editor), GPS reports, Email Test. The page no longer scrolls sideways. Existing older screens were not re-audited. See `screenshots/` for before/after.

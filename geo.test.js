@@ -285,6 +285,18 @@ const ok = (name, cond, extra) => { if (cond) pass++; else { failN++; failures.p
   const att = (await db.query(`SELECT COUNT(*)::int c FROM attendance WHERE attendance_source='legacy'`)).rows[0].c; ok('legacy rows keep attendance_source=legacy', att >= 1);
 
 
+  // ═════════ 12c. emergency switch: LIVENESS_REQUIRED=false ═════════
+  process.env.LIVENESS_REQUIRED = 'false';
+  r = await call('GET', '/api/attendance/config', T.emp2); ok('config tells the app liveness is off', r.body.data.livenessRequired === false, r.body);
+  r = await vl(T.emp2, { officeId: OFF5, lat: 16.17, lng: 81.13 }); const NL = r.body.data && r.body.data.verificationId;
+  ok('liveness off: no blink challenge issued', r.status === 200 && r.body.data.livenessChallenge === null, r.body);
+  r = await vf(T.emp2, { verificationId: NL, descriptor: near(face.emp2) }); ok('liveness off: correct face alone verifies (no liveness object needed)', r.status === 200, r.body);
+  r = await call('POST', '/api/attendance/submit', T.emp2, { verificationId: NL, auditType: 'MGNREGA' }); ok('liveness off: attendance submits', r.status === 201, r.body);
+  ok('liveness off: row records liveness as not checked (null), not "passed"', (await db.query(`SELECT liveness_passed FROM attendance WHERE verification_id=$1`, [NL])).rows[0].liveness_passed === null);
+  const NL2 = (await vl(T.emp2, { officeId: OFF1, lat: north(lat0, 50), lng: lng0 })).body.data.verificationId;
+  r = await vf(T.emp2, { verificationId: NL2, descriptor: rnd() }); ok('liveness off: a WRONG face is still rejected', r.status === 422 && r.body.data.reason === 'face_mismatch', r.body);
+  delete process.env.LIVENESS_REQUIRED;
+
   // ═════════ 12b. email diagnostics ═════════
   r = await call('GET', '/api/admin/email/status', T.hr); ok('email status is admin-only (403 for HR)', r.status === 403, r);
   r = await call('GET', '/api/admin/email/status', T.admin); ok('email status (no provider configured)', r.status === 200 && r.body.data.config.provider === 'none', r.body);
@@ -315,8 +327,9 @@ const ok = (name, cond, extra) => { if (cond) pass++; else { failN++; failures.p
     w.faceapi = { nets: { tinyFaceDetector: { loadFromUri: async () => {} }, faceLandmark68Net: { loadFromUri: async () => {} }, faceRecognitionNet: { loadFromUri: async () => {} } },
       TinyFaceDetectorOptions: function () {},
       detectSingleFace: () => { const chain = { withFaceLandmarks: () => chain, withFaceDescriptor: () => chain,
-        then(res) { faceCalls.n++; const h = [1.5, 1.5, 0.75, 0.75, 1.5, 1.5][mockEye++ % 6];   // EAR 0.30 → 0.15 → 0.30 = one blink
+        then(res) { faceCalls.n++; const h = [1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 0.75, 0.75, 1.5, 1.5, 1.5, 1.5][mockEye++ % 12];   // EAR 0.30 ×6, 0.15 ×2, 0.30 = one blink
           res({ landmarks: { getLeftEye: () => eye(h), getRightEye: () => eye(h) }, descriptor: Float32Array.from(face.emp1.map((x) => x + (Math.random() - 0.5) * 0.01)) }); } }; return chain; } };
+    Object.defineProperty(w.HTMLMediaElement.prototype, 'readyState', { get: () => 4 }); Object.defineProperty(w.HTMLVideoElement.prototype, 'videoWidth', { get: () => 640 }); w.HTMLMediaElement.prototype.play = async () => {};
     w.localStorage.setItem('rdssaat_token', T.emp1);
     try { w.eval(script + '\nwindow.__setUser = (u, r) => { currentUser = u; currentRole = r; };\nwindow.__setModels = (v) => { modelsLoaded = v; };'); } catch (e) { ok('index.html inline script evaluates in a browser-like env', false, e.message); }
     const ev = (code) => w.eval(`(async()=>{ ${code} })()`);
@@ -325,6 +338,22 @@ const ok = (name, cond, extra) => { if (cond) pass++; else { failN++; failures.p
     const optionLabels = (dl) => [...doc.getElementById(dl).querySelectorAll('option')].map((o) => o.value);
     const pick = async (inputId, idx, label) => { doc.getElementById(inputId).value = label; await ev(`geoOnInput(${idx})`); await sleep(250); };
 
+
+    // ── blink detector logic (pure) — patterns a phone camera really produces ──
+    const blink = (seq) => { const t = w.geoBlinkTracker(); return seq.some((e) => t.push(e).done); };
+    const rep_ = (v, n) => Array(n).fill(v);
+    const wob = (v, n, pct) => Array.from({ length: n }, (_, i) => v * (1 + pct * Math.sin(i * 2.7)));   // deterministic ±pct "noise"
+    ok('blink: ordinary blink (open → closing → closed → open) detected', blink([...rep_(0.30, 7), 0.27, 0.19, 0.12, 0.20, 0.30]) === true);
+    ok('blink: works for narrow eyes (open EAR 0.20, absolute scale differs)', blink([...rep_(0.20, 7), 0.12, 0.20]) === true);
+    ok('blink: works for wide eyes (open EAR 0.42)', blink([...rep_(0.42, 7), 0.20, 0.42]) === true);
+    ok('blink: a single closed frame at low phone fps is enough', blink([...rep_(0.30, 6), 0.13, 0.30]) === true);
+    ok('blink: a partial blink (frame at 70% openness) counts', blink([...rep_(0.30, 7), 0.21, 0.30]) === true);
+    ok('no blink: steady eyes with ±4% landmark noise never triggers', blink(wob(0.30, 80, 0.04)) === false);
+    ok('no blink: squinting to 85% does not trigger', blink([...rep_(0.30, 7), ...rep_(0.255, 4), 0.30]) === false);
+    ok('no blink: eyes closed and kept closed does not pass until they re-open', blink([...rep_(0.30, 7), ...rep_(0.10, 25)]) === false);
+    ok('no blink: a single noisy spike does not create a false blink', blink([...rep_(0.30, 7), 0.50, ...rep_(0.30, 12)]) === false);
+    ok('no blink: garbage landmarks (tiny EAR) keep it calibrating', blink(rep_(0.02, 30)) === false);
+    ok('blink during calibration is absorbed, a later real blink still passes', blink([0.30, 0.15, 0.30, 0.30, 0.30, ...rep_(0.30, 6)]) === false && blink([0.30, 0.15, 0.30, 0.30, 0.30, ...rep_(0.30, 6), 0.14, 0.30]) === true);
     await ev(`__setUser({employeeId:'emp1',name:'Emp One',designation:'Auditor'}, 'employee'); await geoInit();`); await sleep(400);
     ok('UI: geofenced card shown (mode optional), legacy card still present', !doc.getElementById('geoAttCard').classList.contains('hidden') && !doc.getElementById('legacyAttCard').classList.contains('hidden'));
     ok('UI: state defaults to Andhra Pradesh', doc.getElementById('geoState').selectedOptions[0].textContent === 'Andhra Pradesh', doc.getElementById('geoState').innerHTML);
