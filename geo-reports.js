@@ -46,13 +46,13 @@ const ATT_SELECT = `
   SELECT a.id, a.employee_id, a.employee_name, e.mobile, a.designation, a.district AS assigned_district,
          a.office_id, a.office_name, a.loc_state, a.loc_district, a.loc_mandal, a.loc_gram_panchayat, a.audit_type, a.notes,
          a.gps_lat, a.gps_lng, a.gps_accuracy, a.office_lat, a.office_lng, a.distance_m, a.radius_m,
-         a.face_score, a.liveness_passed, a.risk_flags, a.verification_id, a.display_time, a.created_at
+         a.face_score, a.liveness_passed, a.liveness_exception_reason, a.risk_flags, a.verification_id, a.display_time, a.created_at
   FROM attendance a JOIN employees e ON e.employee_id = a.employee_id`;
 
 const ATM_SELECT = `
   SELECT t.id, t.employee_id, e.name AS employee_name, t.office_id, o.name AS office_name, d.name AS loc_district, m.name AS loc_mandal, g.name AS loc_gram_panchayat,
          t.state, t.reject_reason, t.emp_lat, t.emp_lng, t.accuracy_m, t.distance_m, t.radius_m, t.face_score, t.face_tries,
-         t.liveness_passed, t.risk_flags, t.created_at
+         t.liveness_passed, t.liveness_failures, t.liveness_exception_reason, t.risk_flags, t.created_at
   FROM attendance_attempts t JOIN employees e ON e.employee_id = t.employee_id
   LEFT JOIN panchayat_offices o ON o.id = t.office_id LEFT JOIN gram_panchayats g ON g.id = o.gram_panchayat_id
   LEFT JOIN mandals m ON m.id = g.mandal_id LEFT JOIN districts d ON d.id = m.district_id`;
@@ -116,6 +116,7 @@ router.get('/summary', requirePermission('attendance', 'view'), async (req, res)
       unverifiedOfficeAttempts: sum((r) => r.reason === 'coords_unverified'),
       faceRejected: sum((r) => r.state === 'face_rejected' && r.reason === 'face_mismatch'),
       livenessFailed: sum((r) => r.reason === 'liveness_failed'),
+      livenessExceptions: (await db.query(`SELECT COUNT(*)::int c FROM attendance_attempts t ${where ? where + ' AND' : 'WHERE'} t.state='submitted' AND t.liveness_exception_reason IS NOT NULL`, params)).rows[0].c,
       flaggedSuspicious: flagged, byOutcome, byDistrict } });
   } catch (e) { console.error('GET /geo-reports/summary failed:', e); res.status(500).json({ success: false, message: 'Could not load the summary' }); }
 });
@@ -128,11 +129,11 @@ router.get('/export', requirePermission('attendance', 'export'), async (req, res
     const cols = type === 'attempts'
       ? [['Time', 'created_at', 22], ['Employee ID', 'employee_id', 14], ['Name', 'employee_name', 22], ['District', 'loc_district', 18], ['Mandal', 'loc_mandal', 18],
          ['Gram Panchayat', 'loc_gram_panchayat', 22], ['Office', 'office_name', 28], ['Outcome', 'state', 18], ['Reason', 'reject_reason', 20],
-         ['Distance (m)', 'distance_m', 12], ['Radius (m)', 'radius_m', 11], ['GPS accuracy (m)', 'accuracy_m', 14], ['Face match %', 'face_score', 12], ['Risk flags', 'risk_flags', 26]]
+         ['Distance (m)', 'distance_m', 12], ['Radius (m)', 'radius_m', 11], ['GPS accuracy (m)', 'accuracy_m', 14], ['Face match %', 'face_score', 12], ['Liveness failures', 'liveness_failures', 12], ['Liveness exception reason', 'liveness_exception_reason', 30], ['Risk flags', 'risk_flags', 26]]
       : [['Time', 'created_at', 22], ['Employee ID', 'employee_id', 14], ['Name', 'employee_name', 22], ['Mobile', 'mobile', 13], ['Assigned district', 'assigned_district', 18],
          ['Attendance district', 'loc_district', 18], ['Mandal', 'loc_mandal', 18], ['Gram Panchayat', 'loc_gram_panchayat', 22], ['Office', 'office_name', 28],
          ['Audit type', 'audit_type', 14], ['Distance (m)', 'distance_m', 12], ['Radius (m)', 'radius_m', 11], ['GPS accuracy (m)', 'gps_accuracy', 14],
-         ['Face match %', 'face_score', 12], ['Liveness', 'liveness_passed', 10], ['Risk flags', 'risk_flags', 26], ['Notes', 'notes', 30]];
+         ['Face match %', 'face_score', 12], ['Liveness', 'liveness_passed', 10], ['Liveness exception reason', 'liveness_exception_reason', 30], ['Risk flags', 'risk_flags', 26], ['Notes', 'notes', 30]];
     ws.columns = cols.map(([header, key, width]) => ({ header, key, width }));
     ws.getRow(1).font = { bold: true };
     rows.forEach((r) => ws.addRow(Object.fromEntries(cols.map(([, k]) => {

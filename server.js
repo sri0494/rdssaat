@@ -78,6 +78,7 @@ app.use('/api/auth',       require('./auth'));
 // GEO: bulk Excel upload — MUST come before '/api/employees' (and before the catch-all below)
 app.use('/api/employees/bulk', require('./bulkEmployees'));
 app.use('/api/employees',  require('./employees'));
+app.use('/api/faces/samples', require('./face-samples'));    // GEO: extra face templates (before '/api/faces')
 app.use('/api/faces',      require('./faces'));
 // GEO: geofenced attendance (verify-location / verify-face / submit / config ...) — before the legacy router
 app.use('/api/attendance', require('./geo-attendance'));
@@ -101,7 +102,10 @@ app.get('/health', (req, res) => res.json({
 }));
 
 // ── Serve Frontend ────────────────────────────────────
-app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1d', etag: true }));
+// GEO: HTML must never be served from a stale browser cache — phones were keeping an old index.html for up to a day after a
+// deploy (maxAge '1d'), so fixes looked "not deployed". Everything else (images/fonts/js files) can still be cached.
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1d', etag: true,
+  setHeaders: (res, filePath) => { if (/\.html?$/i.test(filePath)) res.setHeader('Cache-Control', 'no-cache'); } }));
 app.get('*', (req, res) => {
   const indexPath = path.join(__dirname, 'public', 'index.html');
   const fs = require('fs');
@@ -130,6 +134,8 @@ app.listen(PORT, () => {
   console.log('📡  API     : http://localhost:' + PORT + '/api');
   console.log('🌐  App     : http://localhost:' + PORT);
   // MAIL: state at startup whether email can really be sent (look for this in the Render logs)
+  // GEO: make sure the geofence tables/columns exist (idempotent, additive). Disable with AUTO_MIGRATE_GEO=false.
+  if (process.env.AUTO_MIGRATE_GEO !== 'false') require('./migrate-geo').ensureGeoSchema(require('./db').getPool()).then((r) => console.log(r.ok ? '🗺️  Geo schema : up to date' : '⚠️  Geo schema check FAILED: ' + r.error));
   const mail = require('./mailer');
   console.log('📧  Email   :', JSON.stringify(mail.configSummary()));
   mail.verifyMail().then((r) => console[r.ok ? 'log' : 'warn'](`📧  Email check: ${r.ok ? 'OK — ' + r.message : 'PROBLEM — ' + r.provider + ' ' + (r.code || '') + ' ' + (r.message || '') + (r.hint ? '\n    HINT: ' + r.hint : '')}`));

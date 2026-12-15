@@ -112,3 +112,34 @@ Security note: both signals stop a still photo, not a replayed video. The server
 
 ## Update — Employee Management list on phones
 Edit/Delete buttons used to spill past the card. Rows now stack: details, status badge, then Edit | Delete side by side. Other older list screens were not audited.
+
+---
+# Update (build 2026-12-14.6): why fixes "didn't show up", supervisor review, extra face samples, desktop list
+
+## 1. "I deployed but still see the old screen"
+`server.js` served HTML with `maxAge: '1d'`, so phones kept an old `index.html` for up to a day. HTML is now sent with `Cache-Control: no-cache` (other files still cached). The attendance card shows **"App build 2026-12-14.6"** at the bottom — if you don't see that line, the phone is running an old version (reload; if needed clear the site data once).
+
+## 2. Liveness no longer blocks people permanently
+- Liveness = blink **or** slow head turn (unchanged).
+- Every failed scan is now **sent to the server and counted** (the face is still checked).
+- After `LIVENESS_EXCEPTION_AFTER` (default 2) counted failures, the employee sees **"Can't complete the liveness check?"** and may mark attendance **for supervisor review**: they must still pass the **face match**, and must type a reason (≥5 characters).
+- Such attendance is permanently flagged `liveness_exception` with the reason; `liveness_passed = false` (never "passed"). Find them in **GPS Attendance Reports → "Suspicious only"** and the new **Review exceptions** tile; the reason is in the report and Excel export.
+- A **wrong face can never use this path.** Residual risk: a good photo of the right person could be used through the review path — that is exactly why it is flagged for a human to check.
+- Settings: `LIVENESS_EXCEPTION_AFTER`, `LIVENESS_REQUIRED=false` (switch the check off entirely).
+
+## 3. Beard / haircut / glasses / lighting changes → extra face samples
+Instead of loosening the match bar for everybody, enroll the person again as an **extra sample**:
+Admin → Employee Management → **Enroll Face** → select the employee → tick **"Add as an extra sample"** → (optional label, e.g. "with beard") → Start Capture. The existing face is kept. At verification the server uses the **best match across the main template + extra samples** (max `FACE_SAMPLES_MAX`, default 5).
+Safeguards: admin/HR only; a sample must still look like the enrolled person (`FACE_SAMPLE_MAX_DISTANCE`, default 0.6) so a stranger cannot be added under someone's account; the API never returns biometric data; removing someone's face enrolment also removes their samples.
+Tip: enroll with good frontal light; add a sample when a person's look changes a lot. Watch **Face match %** in the reports — people sitting just above 70 % are the ones to give an extra sample.
+The match bar itself is unchanged (70 %, `FACE_MATCH_MIN_PERCENT`).
+
+## 4. Database
+New: table `face_samples`; columns `attendance_attempts.liveness_failures`, `attendance_attempts.liveness_exception_reason`, `attendance.liveness_exception_reason`. All additive. **The server now applies `geo-schema.sql` itself at every start** (idempotent; look for "Geo schema : up to date" in the Render log; disable with `AUTO_MIGRATE_GEO=false`). `npm run migrate:geo` still works.
+
+## 5. Desktop employee list
+The name column was being crushed to ~8 px beside the buttons in narrow cards. Rows now wrap by available width: buttons sit under the name when the card is narrow (desktop and phone).
+
+## 6. Honest limits
+- "Deep facial feature" liveness (a trained anti-spoof model, or a managed liveness service) was NOT added: it can't be validated without real devices here. If you need stronger assurance later, use a managed liveness service (the review/exception design stays useful as the fallback).
+- Nothing here was tried on a physical phone; the blink/turn thresholds are the part most likely to need tuning — the failure message prints what it measured (`scan: N frames, lowest eye openness X%, head movement Y%`).

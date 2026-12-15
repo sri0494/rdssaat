@@ -44,6 +44,11 @@ function geoConfig() {
     faceMinPercent: num(process.env.FACE_MATCH_MIN_PERCENT, 70),
     faceMaxTries: num(process.env.GEO_FACE_MAX_TRIES, 5),
     livenessRequired: String(process.env.LIVENESS_REQUIRED || 'true').toLowerCase() !== 'false',
+    // after this many liveness scans that failed (server-counted) the employee may ask for a supervisor-review exception
+    livenessExceptionAfter: num(process.env.LIVENESS_EXCEPTION_AFTER, 2),
+    // extra face templates per employee (beard / haircut / glasses) and how different a new sample may be from the enrolled face
+    faceSamplesMax: num(process.env.FACE_SAMPLES_MAX, 5),
+    faceSampleMaxDistance: num(process.env.FACE_SAMPLE_MAX_DISTANCE, 0.6),
     duplicateWindowMin: num(process.env.GEO_DUPLICATE_WINDOW_MIN, 10),
     maxAttemptsPer10Min: num(process.env.GEO_MAX_ATTEMPTS_10MIN, 30),
   };

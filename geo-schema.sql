@@ -148,6 +148,24 @@ ALTER TABLE attendance ADD COLUMN IF NOT EXISTS device_info         JSONB;
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS risk_flags          JSONB;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_att_verification ON attendance(verification_id) WHERE verification_id IS NOT NULL;
 
+-- ══ Face samples: extra templates per employee (beard / haircut / glasses / lighting). The primary template stays in
+-- face_descriptors (unchanged); at verification the server compares against the BEST match across primary + samples. ══
+CREATE TABLE IF NOT EXISTS face_samples (
+    id          SERIAL       PRIMARY KEY,
+    employee_id VARCHAR(50)  NOT NULL REFERENCES employees(employee_id) ON DELETE CASCADE,
+    descriptor  JSONB        NOT NULL,
+    label       VARCHAR(60),
+    created_by  VARCHAR(50)  REFERENCES employees(employee_id) ON DELETE SET NULL,
+    created_at  TIMESTAMPTZ  DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_face_samples_emp ON face_samples(employee_id);
+
+-- ══ Liveness could not be confirmed but the FACE matched: allowed only as a separately-identified, justified exception
+-- for supervisor review (never silently treated as a normal verified attendance). ══
+ALTER TABLE attendance_attempts ADD COLUMN IF NOT EXISTS liveness_failures         INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE attendance_attempts ADD COLUMN IF NOT EXISTS liveness_exception_reason VARCHAR(300);
+ALTER TABLE attendance          ADD COLUMN IF NOT EXISTS liveness_exception_reason VARCHAR(300);
+
 -- ══ Indexes ══
 CREATE INDEX IF NOT EXISTS idx_districts_state   ON districts(state_id);
 CREATE INDEX IF NOT EXISTS idx_mandals_district  ON mandals(district_id);

@@ -52,6 +52,8 @@ router.get('/', async (req, res) => {
 router.delete('/:id', ENROLLERS, async (req, res) => {
   try {
     await db.query(`DELETE FROM face_descriptors WHERE employee_id=$1`, [req.params.id]);
+    // GEO: biometric deletion must remove the extra samples too (ignore if the table isn't there yet)
+    try { await db.query(`DELETE FROM face_samples WHERE employee_id=$1`, [req.params.id]); } catch (_) {}
     res.json({ success:true, message:'Face descriptor removed' });
   } catch (e) { console.error('DELETE /faces failed:', e); res.status(500).json({ success:false, message:'Could not remove face descriptor' }); }
 });

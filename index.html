@@ -598,6 +598,7 @@
         .hidden { display: none !important; }
 
         /* ── Geofenced attendance + location admin (additive) ── */
+        .geo-exc { background: #FFF8E1; border: 1px solid #FFE082; border-radius: 16px; padding: 14px; margin: 14px 0; font-size: 13px; color: #5d4037; }
         .geo-help { font-size: 12px; color: #777; line-height: 1.5; margin: 0 4px 14px; }
         .geo-field { margin-bottom: 12px; }
         .geo-field label { display: block; font-size: 12px; font-weight: 700; color: #555; margin: 0 0 5px 6px; text-transform: uppercase; }
@@ -623,7 +624,11 @@
 
         /* Employee list rows (existing screen): on a phone the info column and the Edit/Delete buttons were forced side by side
            and the buttons spilled past the card. Stack them instead. */
-        .employee-info { min-width: 0; overflow-wrap: anywhere; }
+        /* Wrap by available WIDTH (not just the phone breakpoint): when the card is too narrow for name + buttons side by side
+           — e.g. the right-hand column on a desktop — the buttons drop under the name instead of crushing it. */
+        .employee-item { flex-wrap: wrap; row-gap: 10px; }
+        .employee-info { flex: 1 1 190px; min-width: 0; overflow-wrap: break-word; }
+        .employee-actions { flex: 0 1 auto; flex-wrap: wrap; align-items: center; gap: 8px; }
         @media (max-width: 767px) {
             .employee-item { flex-direction: column; align-items: stretch; gap: 10px; }
             .employee-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -1025,6 +1030,10 @@
                                     </select>
                                 </div>
 
+                                <label class="geo-check" style="margin:0 6px 10px;"><input type="checkbox" id="enrollAsSample" onchange="enrollSampleToggle()"> <span>Add as an <b>extra sample</b> — keeps the existing face. Use after a beard, haircut or glasses change.</span></label>
+                                <div class="input-wrapper hidden" id="enrollSampleLabelBox"><input type="text" id="enrollSampleLabel" class="form-input" placeholder="Label (e.g. with beard)"></div>
+                                <div class="geo-help hidden" id="enrollSampleInfo"></div>
+
                                 <div class="face-guide hidden" id="enrollGuide">
                                     <h3>📸 Instructions:</h3>
                                     <ol>
@@ -1264,6 +1273,13 @@
                                 </div>
                                 <button id="geoFaceBtn" class="submit-btn" onclick="geoStartFace()" disabled style="background: linear-gradient(135deg, #7B1FA2 0%, #4A148C 100%);">Start Face Verification</button>
 
+                                <div id="geoExcBox" class="geo-exc hidden">
+                                    <b>Can't complete the liveness check?</b>
+                                    <p class="geo-help" style="margin:6px 0 10px;">Your face matched, but a blink or head movement could not be confirmed. You can still mark attendance for <b>supervisor review</b>. It is permanently flagged and the reason you give is recorded.</p>
+                                    <div class="input-wrapper"><textarea id="geoExcReason" class="form-textarea" rows="2" placeholder="Reason (e.g. dim light, slow phone camera)"></textarea></div>
+                                    <button id="geoExcBtn" class="submit-btn" onclick="geoStartFace({ exception: true })" style="background: linear-gradient(135deg, #F57C00 0%, #E65100 100%);">Verify face &amp; mark for review</button>
+                                </div>
+
                                 <div id="geoSubmitBox" class="hidden">
                                     <div class="input-wrapper"><input type="text" id="geoDesignation" class="form-input" placeholder="Designation (e.g. Field Auditor)"></div>
                                     <div class="input-wrapper"><select id="geoAuditType" class="form-select"><option value="">-- Audit Type --</option><option value="MGNREGA">MGNREGA</option><option value="Other">Other</option></select></div>
@@ -1272,6 +1288,7 @@
                                 </div>
                                 <div class="geo-history-title">Recent geofenced attendance</div>
                                 <div id="geoHistory"></div>
+                                <div class="geo-help" id="geoBuild" style="text-align:center;margin:14px 0 0;opacity:.6;"></div>
                             </div>
 
                             <div class="card" id="legacyAttCard">
@@ -2108,6 +2125,14 @@
             };
         }
 
+        async function enrollSampleToggle() {
+            const on = document.getElementById('enrollAsSample').checked, info = document.getElementById('enrollSampleInfo');
+            document.getElementById('enrollSampleLabelBox').classList.toggle('hidden', !on);
+            info.classList.toggle('hidden', !on); info.textContent = '';
+            const id = document.getElementById('enrollSel').value;
+            if (on && id) { try { const r = await apiFetch('/faces/samples/' + encodeURIComponent(id)); info.textContent = `This employee has ${r.data.count} of ${r.data.max} extra samples.`; } catch (_) {} }
+        }
+
         async function startEnroll() {
             if (!modelsLoaded) {
                 showMsg('enrollStatus', '⏳ Face recognition models still loading — retrying...', 'info');
@@ -2135,14 +2160,16 @@
             try {
                 const det = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
                 if (!det) return showMsg('enrollStatus', '❌ No face', 'error');
-                await apiFetch('/faces/enroll', {
+                const asSample = document.getElementById('enrollAsSample').checked;
+                const resp = await apiFetch(asSample ? '/faces/samples' : '/faces/enroll', {
                     method: 'POST',
-                    body: JSON.stringify({ employeeId: id, descriptor: Array.from(det.descriptor) }),
+                    body: JSON.stringify({ employeeId: id, descriptor: Array.from(det.descriptor), ...(asSample ? { label: document.getElementById('enrollSampleLabel').value.trim() } : {}) }),
                 });
                 stopEnroll();
-                showMsg('enrollStatus', '✓ Enrolled!', 'success');
+                showMsg('enrollStatus', asSample ? `✓ Extra sample added (${resp.data.count} of ${resp.data.max})` : '✓ Enrolled!', 'success');
                 setTimeout(() => {
                     document.getElementById('enrollSel').value = '';
+                    document.getElementById('enrollAsSample').checked = false; enrollSampleToggle();
                     document.getElementById('enrollStatus').innerHTML = '';
                     loadAdmin();
                 }, 2000);
@@ -2772,7 +2799,7 @@
                 const sm = await geoFetch('/geo-reports/summary?' + grParams());
                 if (sm.ok) { const s = sm.body.data, t = (v, l) => `<div class="stat-card"><div class="stat-value">${v}</div><div class="stat-label">${l}</div></div>`;
                     $g('grSummary').innerHTML = t(s.submitted, 'Attendance marked') + t(s.outsideGeofence, 'Outside geofence') + t(s.poorAccuracy, 'Poor GPS accuracy') + t(s.unverifiedOfficeAttempts, 'Unverified-office attempts')
-                        + t(s.faceRejected, 'Face mismatches') + t(s.livenessFailed, 'Liveness failures') + t(s.flaggedSuspicious, 'Suspicious signals'); }
+                        + t(s.faceRejected, 'Face mismatches') + t(s.livenessFailed, 'Liveness failures') + t(s.livenessExceptions, 'Review exceptions') + t(s.flaggedSuspicious, 'Suspicious signals'); }
                 const path = mode === 'attendance' ? '/geo-reports?' : '/geo-reports/attempts?';
                 const r = await geoFetch(path + grParams({ page: gr.page, limit: gr.limit }));
                 if (!r.ok) throw new Error(r.body.message || 'Could not load');
@@ -2783,7 +2810,7 @@
                 box.innerHTML = mode === 'attendance'
                     ? `<div class="geo-table-wrap"><table class="geo-table"><tr><th>Time</th><th>Employee</th><th>Office</th><th>GP / Mandal / District</th><th>Distance</th><th>GPS ±</th><th>Face %</th><th>Flags</th></tr>` +
                       r.body.data.map(a => `<tr><td>${when(a.created_at)}</td><td>${geoEsc(a.employee_name)}<br><small>${geoEsc(a.employee_id)} · posted ${geoEsc(a.assigned_district)}</small></td><td>${geoEsc(a.office_name)}</td>
-                        <td>${geoEsc(a.loc_gram_panchayat)}<br><small>${geoEsc(a.loc_mandal)}, ${geoEsc(a.loc_district)}</small></td><td>${Math.round(a.distance_m)} / ${a.radius_m} m</td><td>${a.gps_accuracy ?? ''}</td><td>${a.face_score ?? ''}</td><td>${flags(a.risk_flags)}</td></tr>`).join('') + `</table></div>`
+                        <td>${geoEsc(a.loc_gram_panchayat)}<br><small>${geoEsc(a.loc_mandal)}, ${geoEsc(a.loc_district)}</small></td><td>${Math.round(a.distance_m)} / ${a.radius_m} m</td><td>${a.gps_accuracy ?? ''}</td><td>${a.face_score ?? ''}</td><td>${flags(a.risk_flags)}${a.liveness_exception_reason ? '<br><small>“' + geoEsc(a.liveness_exception_reason) + '”</small>' : ''}</td></tr>`).join('') + `</table></div>`
                     : `<div class="geo-table-wrap"><table class="geo-table"><tr><th>Time</th><th>Employee</th><th>Office</th><th>Outcome</th><th>Reason</th><th>Distance</th><th>GPS ±</th><th>Flags</th></tr>` +
                       r.body.data.map(a => `<tr><td>${when(a.created_at)}</td><td>${geoEsc(a.employee_name)}<br><small>${geoEsc(a.employee_id)}</small></td><td>${geoEsc(a.office_name || '—')}<br><small>${geoEsc(a.loc_district || '')}</small></td>
                         <td>${geoEsc(a.state.replace(/_/g, ' '))}</td><td>${geoEsc((a.reject_reason || '').replace(/_/g, ' '))}</td><td>${a.distance_m == null ? '' : Math.round(a.distance_m) + ' / ' + (a.radius_m ?? '') + ' m'}</td><td>${a.accuracy_m ?? ''}</td><td>${flags(a.risk_flags)}</td></tr>`).join('') + `</table></div>`;
@@ -2801,6 +2828,7 @@
         // Face verification (+ blink liveness; server compares the face) → Mark Attendance (server re-checks).
         // The browser never decides any of these outcomes; it only displays what the server returned.
         const geoEsc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+        const GEO_BUILD = '2026-12-14.6';   // shown at the bottom of the attendance card so you can tell which version a phone is running
         const geo = { cfg: null, ids: {}, lists: [{}, {}, {}, {}], office: null, ver: null, faceOk: false, stream: null, timer: null, busy: false, searchT: null };
         const GEO_LEVELS = [
             { key: 'district', inp: 'geoDistrict', dl: 'geoDistrictDl', label: 'District', parent: 'state', url: (p) => `/locations/districts?stateId=${p}` },
@@ -2830,6 +2858,7 @@
                 $g('geoAttCard').classList.remove('hidden');
                 if (!geo.cfg.legacyAllowed) $g('legacyAttCard')?.classList.add('hidden');   // mode "enforced"
                 $g('geoEmpName').textContent = currentUser.name || currentUser.employeeId;
+                $g('geoBuild').textContent = 'App build ' + GEO_BUILD;
                 $g('geoDesignation').value = currentUser.designation || '';
                 $g('geoRadius').textContent = geo.cfg.defaultRadiusMeters + ' m';
                 geoLoadStates();
@@ -2918,7 +2947,7 @@
             geo.ver = null; geo.faceOk = false; clearInterval(geo.timer); geoStopCam();
             $g('geoVerifyBtn').disabled = !(geo.office && geo.office.eligible);
             $g('geoFaceBtn').disabled = true; $g('geoFaceBtn').textContent = 'Start Face Verification';
-            $g('geoSubmitBox').classList.add('hidden');
+            $g('geoSubmitBox').classList.add('hidden'); $g('geoExcBox').classList.add('hidden'); $g('geoExcReason').value = ''; $g('geoExcBtn').disabled = false;
             ['geoDist'].forEach(id => $g(id).textContent = '— m');
             $g('geoLocResult').textContent = 'Pending'; $g('geoFaceResult').textContent = 'Locked';
         }
@@ -3051,9 +3080,21 @@
             $g('geoFrame')?.classList.add('hidden');
         }
 
-        async function geoStartFace() {
+        async function geoCaptureDescriptor(video) {
+            let det = null;
+            for (let k = 0; k < 8 && !det; k++) { det = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor(); if (!det) await new Promise(r => setTimeout(r, 300)); }
+            return det;
+        }
+
+        // opts.exception = true → the employee already failed the liveness scan at least LIVENESS_EXCEPTION_AFTER times (counted by the server) and asks
+        // for a justified supervisor-review attendance. The face must STILL match; the record is permanently flagged.
+        async function geoStartFace(opts) {
+            const exception = !!(opts && opts.exception);
             if (geo.busy || !geo.ver) return;
-            geo.busy = true; $g('geoFaceBtn').disabled = true;
+            const reason = exception ? $g('geoExcReason').value.trim() : '';
+            if (exception && reason.length < 5) return geoMsg('⚠️ Enter a short reason first (at least 5 characters)', 'error');
+            geo.busy = true; $g('geoFaceBtn').disabled = true; $g('geoExcBtn').disabled = true;
+            const retry = (label) => { $g('geoFaceBtn').disabled = false; $g('geoFaceBtn').textContent = label || 'Try Face Verification Again'; $g('geoExcBtn').disabled = false; };
             try {
                 if (!modelsLoaded) { geoMsg('⏳ Loading face recognition models…', 'info'); await loadModels(); }
                 if (!modelsLoaded) throw new Error('Could not load face recognition models. Check your internet connection and retry.');
@@ -3061,43 +3102,46 @@
                 const video = $g('geoVideo'); video.srcObject = geo.stream; $g('geoFrame').classList.remove('hidden');
                 await geoVideoReady(video);
                 $g('geoFaceResult').textContent = 'Scanning…';
-                let blinked = false;
-                if (geo.ver.challenge === 'blink') {
+                let live = { passed: false, stats: null };
+                if (!exception && geo.ver.challenge === 'blink') {
                     geoMsg('👁️ Keep your whole face in the frame, then <b>blink once</b> — or <b>slowly turn your head left and right</b>…', 'info');
-                    const res = await geoWaitLive(video, window.GEO_LIVENESS_MS || 20000);
-                    blinked = res.passed;
-                    if (!blinked) {
-                        geoStopCam();
-                        const st = res.stats;
-                        $g('geoFaceResult').textContent = res.faceSeen ? 'Movement not detected' : 'No face found';
-                        geoMsg(res.faceSeen
-                            ? `❌ Your face was found but no blink or head movement was detected. Look at the camera, blink slowly once, or turn your head slowly left then right, then try again.<br><small style="opacity:.7">scan: ${st.frames} frames (${st.fps}/s), lowest eye openness ${st.lowestEyePct}%, head movement ${st.headSwingPct}%</small>`
-                            : '❌ Your face was not found. Hold the phone at eye level in good light with your whole face in the frame, then try again.', 'error');
-                        $g('geoFaceBtn').disabled = false; $g('geoFaceBtn').textContent = 'Try Face Verification Again'; return;
+                    live = await geoWaitLive(video, window.GEO_LIVENESS_MS || 20000);
+                    if (!live.faceSeen) {
+                        geoStopCam(); $g('geoFaceResult').textContent = 'No face found';
+                        geoMsg('❌ Your face was not found. Hold the phone at eye level in good light with your whole face in the frame, then try again.', 'error'); retry(); return;
                     }
                 }
+                // The face is in frame — capture it either way. A failed liveness scan is still sent, so the SERVER counts it
+                // (that count is what unlocks the supervisor-review option) and still checks that the face matches.
                 geoMsg('📸 Hold still…', 'info');
-                let det = null;
-                for (let k = 0; k < 8 && !det; k++) { det = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor(); if (!det) await new Promise(r => setTimeout(r, 300)); }
+                const det = await geoCaptureDescriptor(video);
                 geoStopCam();
-                if (!det) { $g('geoFaceResult').textContent = 'No face found'; geoMsg('❌ No face detected. Face the camera in good light and try again.', 'error'); $g('geoFaceBtn').disabled = false; $g('geoFaceBtn').textContent = 'Try Face Verification Again'; return; }
+                if (!det) { $g('geoFaceResult').textContent = 'No face found'; geoMsg('❌ No face detected. Face the camera in good light and try again.', 'error'); retry(); return; }
                 const r = await geoFetch('/attendance/verify-face', { method: 'POST', body: JSON.stringify({
                     verificationId: geo.ver.id, descriptor: Array.from(det.descriptor),
-                    liveness: { challenge: geo.ver.challenge, passed: geo.ver.challenge ? blinked : undefined } }) });   // challenge id 'blink' = the blink-or-head-turn check
+                    liveness: geo.ver.challenge ? { challenge: geo.ver.challenge, passed: !!live.passed, how: live.how, stats: live.stats, ...(exception ? { exception: true, reason } : {}) } : undefined }) });
+                const d = r.body.data || {};
                 if (!r.ok) {
-                    const reason = r.body.data && r.body.data.reason;
+                    if (d.reason === 'liveness_failed') {
+                        const st = live.stats;
+                        $g('geoFaceResult').textContent = 'Movement not detected';
+                        geoMsg(`❌ A blink or head movement could not be confirmed (attempt ${d.livenessFailures}). Look at the camera, blink slowly once, or turn your head slowly left then right, then try again.`
+                            + (st ? `<br><small style="opacity:.7">scan: ${st.frames} frames (${st.fps}/s), lowest eye openness ${st.lowestEyePct}%, head movement ${st.headSwingPct}%</small>` : '')
+                            + (d.exceptionAvailable ? '<br><b>Still not working? Use “mark for supervisor review” below.</b>' : ''), 'error');
+                        if (d.exceptionAvailable) $g('geoExcBox').classList.remove('hidden');
+                        retry(); return;
+                    }
                     geoMsg('❌ ' + geoEsc(r.body.message), 'error');
-                    if (['expired', 'too_many_attempts', 'not_enrolled'].includes(reason) || r.status === 404 || r.status === 410 || r.status === 429) { geoResetVerification(); return; }
-                    $g('geoFaceResult').textContent = '❌ Not verified'; $g('geoFaceBtn').disabled = false; $g('geoFaceBtn').textContent = 'Try Face Verification Again'; return;
+                    if (['expired', 'too_many_attempts', 'not_enrolled'].includes(d.reason) || r.status === 404 || r.status === 410 || r.status === 429) { geoResetVerification(); return; }
+                    $g('geoFaceResult').textContent = '❌ Not verified'; retry(); return;
                 }
                 geo.faceOk = true;
-                $g('geoFaceResult').textContent = `✅ Verified (${r.body.data.faceScore}% match)`;
-                $g('geoLocResult').textContent = '✅ Verified';
-                geoMsg('✅ Face verified. Select the audit type and mark your attendance.', 'success');
+                $g('geoFaceResult').textContent = d.livenessException ? `✅ Verified (${d.faceScore}%) — flagged for review` : `✅ Verified (${d.faceScore}% match)`;
+                $g('geoLocResult').textContent = '✅ Verified'; $g('geoExcBox').classList.add('hidden');
+                geoMsg(d.livenessException ? '✅ Face verified. This attendance will be flagged for supervisor review. Select the audit type and mark your attendance.' : '✅ Face verified. Select the audit type and mark your attendance.', 'success');
                 $g('geoSubmitBox').classList.remove('hidden'); $g('geoFaceBtn').classList.add('hidden');
             } catch (e) {
-                geoStopCam(); geoMsg('❌ ' + geoEsc(e.message || 'Could not start the camera'), 'error');
-                $g('geoFaceBtn').disabled = false;
+                geoStopCam(); geoMsg('❌ ' + geoEsc(e.message || 'Could not start the camera'), 'error'); retry('Start Face Verification');
             } finally { geo.busy = false; }
         }
 

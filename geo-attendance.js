@@ -165,31 +165,59 @@ router.post('/verify-face', async (req, res) => {
 
     const fd = (await client.query(`SELECT descriptor FROM face_descriptors WHERE employee_id=$1`, [req.user.employeeId])).rows[0];
     if (!fd) { await client.query('ROLLBACK'); return fail(res, 409, 'Your face is not enrolled. Please contact HR/Admin.', { reason: 'not_enrolled' }); }
-    const enrolled = typeof fd.descriptor === 'string' ? JSON.parse(fd.descriptor) : fd.descriptor;
+    const parse = (d) => (typeof d === 'string' ? JSON.parse(d) : d);
+    // Primary template + any extra samples (beard / haircut / glasses / lighting): the BEST match counts.
+    const templates = [parse(fd.descriptor)];
+    (await client.query(`SELECT descriptor FROM face_samples WHERE employee_id=$1 ORDER BY id DESC LIMIT 20`, [req.user.employeeId]))
+      .rows.forEach((r) => templates.push(parse(r.descriptor)));
 
-    const livenessOk = !cfg.livenessRequired ||
-      (liveness && liveness.passed === true && liveness.challenge === a.liveness_challenge);
-    const pct = faceMatchPercent(euclidean(descriptor, enrolled));
+    const live = liveness && typeof liveness === 'object' ? liveness : {};
+    const livenessOk = !cfg.livenessRequired || (live.passed === true && live.challenge === a.liveness_challenge);
+    const pct = faceMatchPercent(Math.min(...templates.map((t) => euclidean(descriptor, t))));
+    const score = Math.round(pct * 100) / 100;
     const faceOk = pct >= cfg.faceMinPercent;
     const tries = a.face_tries + 1;
+    const left = Math.max(0, cfg.faceMaxTries - tries);
 
-    if (livenessOk && faceOk) {
+    if (faceOk && livenessOk) {
       await client.query(
         `UPDATE attendance_attempts SET state='face_verified', reject_reason=NULL, face_tries=$2, face_score=$3, liveness_passed=$4, updated_at=NOW() WHERE id=$1`,
-        [a.id, tries, Math.round(pct * 100) / 100, cfg.livenessRequired ? true : null]);
+        [a.id, tries, score, cfg.livenessRequired ? true : null]);
       await client.query('COMMIT');
       return res.json({ success: true, message: 'Face verified', data: { faceScore: Math.round(pct * 10) / 10, livenessPassed: cfg.livenessRequired ? true : null } });
     }
-    const reason = !livenessOk ? 'liveness_failed' : 'face_mismatch';
+
+    if (faceOk && !livenessOk) {
+      // The FACE matched but the liveness heuristic did not confirm. Browser blink/head-turn checks are fragile on some phones, so after a
+      // few server-counted failures the employee may ask for a justified SUPERVISOR-REVIEW exception. It still needs the correct face, and the
+      // attendance is permanently flagged 'liveness_exception' with the stated reason — never treated as normal verified attendance.
+      if (live.exception === true) {
+        const reason = String(live.reason || '').trim().slice(0, 300);
+        if (a.liveness_failures < cfg.livenessExceptionAfter) { await client.query('ROLLBACK'); return fail(res, 409, 'Please try the liveness check first.', { reason: 'exception_not_available' }); }
+        if (reason.length < 5) { await client.query('ROLLBACK'); return fail(res, 400, 'Please enter a short reason (at least 5 characters).', { reason: 'reason_required' }); }
+        const flags = [...new Set([...(a.risk_flags || []), 'liveness_exception'])];
+        await client.query(
+          `UPDATE attendance_attempts SET state='face_verified', reject_reason=NULL, face_tries=$2, face_score=$3, liveness_passed=false,
+             liveness_exception_reason=$4, risk_flags=$5::jsonb, updated_at=NOW() WHERE id=$1`,
+          [a.id, tries, score, reason, JSON.stringify(flags)]);
+        await client.query('COMMIT');
+        return res.json({ success: true, message: 'Face verified — flagged for supervisor review', data: { faceScore: Math.round(pct * 10) / 10, livenessPassed: false, livenessException: true } });
+      }
+      await client.query(
+        `UPDATE attendance_attempts SET state='face_rejected', reject_reason='liveness_failed', face_tries=$2, face_score=$3, liveness_passed=false,
+           liveness_failures=liveness_failures+1, updated_at=NOW() WHERE id=$1`, [a.id, tries, score]);
+      await client.query('COMMIT');
+      const failures = a.liveness_failures + 1;
+      return fail(res, 422, `Liveness was not confirmed (${left} attempt(s) left).`,
+        { reason: 'liveness_failed', triesLeft: left, livenessFailures: failures, exceptionAvailable: failures >= cfg.livenessExceptionAfter && left > 0 });
+    }
+
     await client.query(
-      `UPDATE attendance_attempts SET state='face_rejected', reject_reason=$2, face_tries=$3, face_score=$4, liveness_passed=$5, updated_at=NOW() WHERE id=$1`,
-      [a.id, reason, tries, livenessOk ? Math.round(pct * 100) / 100 : null, cfg.livenessRequired ? livenessOk : null]);
+      `UPDATE attendance_attempts SET state='face_rejected', reject_reason='face_mismatch', face_tries=$2, face_score=$3, liveness_passed=$4, updated_at=NOW() WHERE id=$1`,
+      [a.id, tries, score, cfg.livenessRequired ? livenessOk : null]);
     await client.query('COMMIT');
-    const left = Math.max(0, cfg.faceMaxTries - tries);
     // The score is deliberately not returned on failure (it would tell an attacker how close they are).
-    return fail(res, 422, reason === 'liveness_failed'
-      ? `Liveness check failed. Please blink naturally and try again (${left} attempt(s) left).`
-      : `Face did not match. Please try again (${left} attempt(s) left).`, { reason, triesLeft: left });
+    return fail(res, 422, `Face did not match. Please try again (${left} attempt(s) left).`, { reason: 'face_mismatch', triesLeft: left });
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /attendance/verify-face failed:', e);
@@ -241,8 +269,8 @@ router.post('/submit', async (req, res) => {
          (employee_id, employee_name, designation, district, village, mandal, audit_type, notes,
           gps_lat, gps_lng, gps_accuracy, face_verified, face_score, display_time,
           attendance_source, office_id, office_name, loc_state, loc_district, loc_mandal, loc_gram_panchayat,
-          office_lat, office_lng, distance_m, radius_m, location_verified, liveness_passed, verification_id, device_info, risk_flags)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true,$12,$13,'geofence',$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,true,$24,$25,$26,$27)
+          office_lat, office_lng, distance_m, radius_m, location_verified, liveness_passed, verification_id, device_info, risk_flags, liveness_exception_reason)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true,$12,$13,'geofence',$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,true,$24,$25,$26,$27,$28)
        RETURNING id`,
       [req.user.employeeId, req.user.name,
        (typeof designation === 'string' && designation.trim()) || emp.designation || '',
@@ -253,7 +281,7 @@ router.post('/submit', async (req, res) => {
        new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),   // server time, not the client's
        o.id, o.name, o.state_name, o.district_name, o.mandal_name, o.gp_name,
        a.office_lat, a.office_lng, a.distance_m, a.radius_m, a.liveness_passed, a.id,
-       a.device_info ? JSON.stringify(a.device_info) : null, JSON.stringify(a.risk_flags || [])]);
+       a.device_info ? JSON.stringify(a.device_info) : null, JSON.stringify(a.risk_flags || []), a.liveness_exception_reason || null]);
     await client.query(`UPDATE attendance_attempts SET state='submitted', attendance_id=$2, updated_at=NOW() WHERE id=$1`, [a.id, ins.rows[0].id]);
     await client.query('COMMIT');
 
